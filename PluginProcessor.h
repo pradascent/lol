@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include <array>
 #include <atomic>
+#include <vector>
 
 class LOLAudioProcessor final : public juce::AudioProcessor
 {
@@ -43,6 +44,9 @@ private:
     juce::Synthesiser synth;
     juce::dsp::Reverb reverb;
     juce::dsp::Reverb::Parameters reverbParams;
+    juce::dsp::Chorus<float> chorus;
+    std::array<std::vector<float>, 2> delayLines;
+    size_t delayPosition = 0;
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 

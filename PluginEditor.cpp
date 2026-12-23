@@ -129,7 +129,9 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
     presetBox.addItemList({
         "Init", "Soft Pluck", "Glass Keys", "Warm Lead",
         "Dream Pad", "Wide Supersaw", "Clean Sub",
-        "Acid Bass", "Wobble", "Synth Brass"
+        "Acid Bass", "Wobble", "Synth Brass",
+        "808", "FM Bell", "E-Piano", "FM Metal Bass",
+        "Chip Lead", "Phone Keys", "Air Pad", "Laser"
     }, 1);
     presetBox.setTextWhenNothingSelected("Custom");
 
@@ -186,6 +188,56 @@ void LOLAudioProcessorEditor::setParameter(const char* parameterID, float value)
 
 void LOLAudioProcessorEditor::loadPreset(int presetIndex)
 {
+    if (presetIndex >= 10)
+    {
+        using Values = std::initializer_list<std::pair<const char*, float>>;
+        auto apply = [this](Values values)
+        {
+            for (const auto& value : values)
+                setParameter(value.first, value.second);
+        };
+
+        // A clean starting point, so each sound lists only what makes it different.
+        apply({ { "SHAPE_A", 0 }, { "SHAPE_B", 0 }, { "OSC_MIX", 0 }, { "FM", 0 }, { "SUB", 0 },
+                { "DRIVE", 0 }, { "CUTOFF", 16000 }, { "RESONANCE", 0.05f }, { "MOVEMENT", 0 },
+                { "ATTACK", 0.002f }, { "DECAY", 0.5f }, { "SUSTAIN", 0.7f }, { "RELEASE", 0.2f },
+                { "OSC_C", 0 }, { "DETUNE", 0 }, { "REVERB", 0.08f }, { "UNISON", 0 }, { "FENV", 0 },
+                { "LFO", 0 }, { "LFO_RATE", 3 }, { "FM_DEEP", 0 }, { "FM_RATIO", 1 }, { "NOISE", 0 },
+                { "PITCH_ENV", 0 }, { "FILTER_TYPE", 0 }, { "CHORUS", 0 }, { "DELAY", 0 } });
+
+        switch (presetIndex)
+        {
+            case 10: apply({ { "PITCH_ENV", 0.45f }, { "DRIVE", 0.35f }, { "CUTOFF", 4000 },
+                             { "DECAY", 2.2f }, { "SUSTAIN", 0 }, { "RELEASE", 0.4f }, { "REVERB", 0 } }); break;
+            case 11: apply({ { "FM_DEEP", 0.55f }, { "FM_RATIO", 3.5f }, { "DECAY", 2.5f }, { "SUSTAIN", 0 },
+                             { "RELEASE", 2.0f }, { "REVERB", 0.4f }, { "DELAY", 0.25f } }); break;
+            case 12: apply({ { "FM_DEEP", 0.3f }, { "FM_RATIO", 1 }, { "DECAY", 1.4f }, { "SUSTAIN", 0.25f },
+                             { "RELEASE", 0.35f }, { "CHORUS", 0.8f }, { "REVERB", 0.15f } }); break;
+            case 13: apply({ { "FM_DEEP", 0.9f }, { "FM_RATIO", 0.5f }, { "SUB", 0.5f }, { "DRIVE", 0.3f },
+                             { "CUTOFF", 3500 }, { "DECAY", 0.4f }, { "SUSTAIN", 0.5f }, { "RELEASE", 0.1f } }); break;
+            case 14: apply({ { "SHAPE_A", 2 }, { "SHAPE_B", 2 }, { "OSC_MIX", 0.3f }, { "MOVEMENT", 0.6f },
+                             { "PITCH_ENV", 0.08f }, { "SUSTAIN", 0.9f }, { "RELEASE", 0.06f },
+                             { "DELAY", 0.4f } }); break;
+            case 15: apply({ { "SHAPE_A", 1 }, { "SHAPE_B", 2 }, { "OSC_MIX", 0.4f }, { "FILTER_TYPE", 1 },
+                             { "CUTOFF", 1400 }, { "RESONANCE", 0.6f }, { "DECAY", 0.7f },
+                             { "SUSTAIN", 0.3f }, { "CHORUS", 0.4f }, { "DELAY", 0.2f } }); break;
+            case 16: apply({ { "SHAPE_A", 1 }, { "NOISE", 0.3f }, { "FILTER_TYPE", 2 }, { "CUTOFF", 900 },
+                             { "UNISON", 0.8f }, { "LFO", 0.25f }, { "LFO_RATE", 0.2f }, { "ATTACK", 0.9f },
+                             { "SUSTAIN", 0.85f }, { "RELEASE", 3.0f }, { "CHORUS", 0.7f },
+                             { "REVERB", 0.5f } }); break;
+            case 17: apply({ { "SHAPE_A", 2 }, { "PITCH_ENV", 1.0f }, { "NOISE", 0.05f }, { "DECAY", 0.25f },
+                             { "SUSTAIN", 0 }, { "DELAY", 0.6f }, { "REVERB", 0.2f } }); break;
+            default: break;
+        }
+        return;
+    }
+
+    // Older presets do not use the newer sources and effects.
+    setParameter("FM_DEEP", 0.0f); setParameter("FM_RATIO", 1.0f); setParameter("NOISE", 0.0f);
+    setParameter("PITCH_ENV", 0.0f); setParameter("FILTER_TYPE", 0.0f);
+    setParameter("CHORUS", presetIndex == 4 || presetIndex == 5 ? 0.6f : 0.0f);
+    setParameter("DELAY", presetIndex == 1 || presetIndex == 3 ? 0.2f : 0.0f);
+
     // Values are intentionally restrained: melody-first defaults, minimal drive/FM.
     switch (presetIndex)
     {
