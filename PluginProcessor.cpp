@@ -54,6 +54,13 @@ struct WaveBank
     }
 };
 
+class LOLSound final : public juce::SynthesiserSound
+{
+public:
+    bool appliesToNote(int) override { return true; }
+    bool appliesToChannel(int) override { return true; }
+};
+
 class LOLVoice final : public juce::SynthesiserVoice
 {
 public:
@@ -61,7 +68,7 @@ public:
 
     bool canPlaySound(juce::SynthesiserSound* sound) override
     {
-        return dynamic_cast<juce::SynthesiserSound*>(sound) != nullptr;
+        return dynamic_cast<LOLSound*>(sound) != nullptr;
     }
 
     void startNote(int midiNote, float velocity, juce::SynthesiserSound*, int) override
@@ -96,9 +103,11 @@ public:
         if (!isVoiceActive())
             return;
 
-        auto* l = output.getWritePointer(0);
-        auto* r = output.getNumChannels() > 1 ? output.getWritePointer(1) : nullptr;
+        auto* left = output.getWritePointer(0);
+        auto* right = output.getNumChannels() > 1 ? output.getWritePointer(1) : nullptr;
         const double sr = getSampleRate();
+        if (sr <= 0.0)
+            return;
 
         const int shapeA = (int)*apvts.getRawParameterValue("SHAPE_A");
         const int shapeB = (int)*apvts.getRawParameterValue("SHAPE_B");
@@ -114,6 +123,7 @@ public:
         const float release = *apvts.getRawParameterValue("RELEASE");
         const float movement = *apvts.getRawParameterValue("MOVEMENT");
 
+        envelope.setSampleRate(sr);
         envelope.setParameters({ attack, decay, sustain, release });
         const double incA = frequency / sr;
         const double incB = frequency * (1.0 + movement * 0.08) / sr;
@@ -133,8 +143,7 @@ public:
                 break;
             }
 
-            const double modPhase = phaseB;
-            const double modulator = std::sin(juce::MathConstants<double>::twoPi * modPhase);
+            const double modulator = std::sin(juce::MathConstants<double>::twoPi * phaseB);
             const double phaseMod = phaseA + modulator * fm * 0.22;
             const float oscA = bank.read(shapeA, phaseMod);
             const float oscB = bank.read(shapeB, phaseB);
@@ -143,13 +152,13 @@ public:
             float sample = oscA * (1.0f - mix) + oscB * mix;
             sample += subSample * sub * 0.8f;
             const float driven = std::tanh(sample * driveGain) * norm;
-
             filterState += alpha * (driven - filterState);
             const float filtered = filterState + (driven - filterState) * resonanceAmount;
             const float out = filtered * env * amplitude * 0.22f;
 
-            l[start + i] += out;
-            if (r != nullptr) r[start + i] += out;
+            left[start + i] += out;
+            if (right != nullptr)
+                right[start + i] += out;
 
             phaseA += incA;
             phaseB += incB;
@@ -170,13 +179,6 @@ private:
 };
 
 const WaveBank LOLVoice::bank {};
-
-class LOLSound final : public juce::SynthesiserSound
-{
-public:
-    bool appliesToNote(int) override { return true; }
-    bool appliesToChannel(int) override { return true; }
-};
 }
 
 LOLAudioProcessor::LOLAudioProcessor()
@@ -228,23 +230,42 @@ void LOLAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     juce::ScopedNoDenormals noDenormals;
     buffer.clear();
     synth.renderNextBlock(buffer, midi, 0, buffer.getNumSamples());
-
-    juce::dsp::AudioBlock<float> block(buffer);
-    auto highRateBlock = oversampling.processSamplesUp(block);
-    // Initial engine keeps the synth path deliberately conservative; the oversampled
-    // path is ready for nonlinear modules that will be added in the next DSP pass.
-    oversampling.processSamplesDown(block);
 }
 
 void LOLAudioProcessor::randomize()
 {
-    auto r = juce::Random::getSystemRandom();
-    const auto set = [this, &r](const char* id)
+    auto& random = juce::Random::getSystemRandom();
+
+    auto setFloat = [this](const char* id, float value)
     {
-        parameters.getParameter(id)->setValueNotifyingHost(r.nextFloat());
+        if (auto* parameter = parameters.getParameter(id))
+            parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
     };
-    set("SHAPE_A"); set("SHAPE_B"); set("OSC_MIX"); set("FM"); set("SUB");
-    set("DRIVE"); set("CUTOFF"); set("RESONANCE"); set("MOVEMENT");
+
+    auto range = [&random](float minimum, float maximum)
+    {
+        return minimum + random.nextFloat() * (maximum - minimum);
+    };
+
+    auto setChoice = [this, &random](const char* id)
+    {
+        if (auto* parameter = parameters.getParameter(id))
+            parameter->setValueNotifyingHost((float)random.nextInt(5) / 4.0f);
+    };
+
+    setChoice("SHAPE_A");
+    setChoice("SHAPE_B");
+    setFloat("OSC_MIX", range(0.0f, 1.0f));
+    setFloat("FM", range(0.02f, 0.95f));
+    setFloat("SUB", range(0.1f, 0.95f));
+    setFloat("DRIVE", range(0.05f, 0.95f));
+    setFloat("CUTOFF", range(250.0f, 16000.0f));
+    setFloat("RESONANCE", range(0.02f, 0.85f));
+    setFloat("MOVEMENT", range(0.02f, 1.0f));
+    setFloat("ATTACK", range(0.001f, 0.15f));
+    setFloat("DECAY", range(0.05f, 1.5f));
+    setFloat("SUSTAIN", range(0.0f, 1.0f));
+    setFloat("RELEASE", range(0.05f, 1.5f));
 }
 
 juce::AudioProcessorEditor* LOLAudioProcessor::createEditor()
