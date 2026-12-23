@@ -31,8 +31,8 @@ juce_generate_juce_header(LOL)
 
 target_sources(LOL
     PRIVATE
-        Source/PluginProcessor.cpp
-        Source/PluginEditor.cpp
+        PluginProcessor.cpp
+        PluginEditor.cpp
 )
 
 target_compile_features(LOL PRIVATE cxx_std_17)
