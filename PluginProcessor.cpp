@@ -318,7 +318,7 @@ void LOLAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         reverbParams.wetLevel = wet * 0.32f;
         reverbParams.dryLevel = 1.0f - wet * 0.18f;
         reverb.setParameters(reverbParams);
-        reverb.processStereo(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
+        reverb.process(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
     }
 
     for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
