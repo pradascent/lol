@@ -218,6 +218,7 @@ void LOLAudioProcessorEditor::resized()
 {
     shapeALabel.setBounds(45, 120, 130, 20);
     shapeA.setBounds(45, 145, 130, 32);
+
     shapeBLabel.setBounds(195, 120, 130, 20);
     shapeB.setBounds(195, 145, 130, 32);
 
@@ -226,29 +227,26 @@ void LOLAudioProcessorEditor::resized()
 
     generateButton.setBounds(690, 130, 155, 42);
 
-    constexpr int firstX = 45;
-    constexpr int spacing = 165;
-    constexpr int sliderWidth = 115;
-    constexpr int sliderHeight = 110;
+    // Seven sound-design controls, arranged in one row.
+    constexpr int soundStartX = 28;
+    constexpr int soundSpacing = 121;
+    constexpr int soundWidth = 110;
 
-    for (int i = 0; i < sliderCount; ++i)
+    for (int i = 0; i < 7; ++i)
     {
-        int row = 0;
-        int column = i;
-        if (i >= 4 && i < 7) { row = 1; column = i - 4; }
-        else if (i >= 7) { row = 2; column = i - 7; }
-        if (row == 0) continue;
-
-        const int x = firstX + column * spacing;
-        const int y = row == 1 ? 245 : 420;
-        labels[(size_t)i].setBounds(x, y, sliderWidth, 22);
-        sliders[(size_t)i].setBounds(x, y + 23, sliderWidth, sliderHeight);
+        const int x = soundStartX + i * soundSpacing;
+        labels[(size_t)i].setBounds(x, 245, soundWidth, 22);
+        sliders[(size_t)i].setBounds(x, 267, soundWidth, 110);
     }
 
-    for (int i = 0; i < 4; ++i)
+    // Four envelope controls.
+    constexpr int envelopeStartX = 75;
+    constexpr int envelopeSpacing = 195;
+
+    for (int i = 7; i < 11; ++i)
     {
-        const int x = firstX + i * spacing;
-        labels[(size_t)i].setBounds(x, 245, sliderWidth, 22);
-        sliders[(size_t)i].setBounds(x, 268, sliderWidth, sliderHeight);
+        const int x = envelopeStartX + (i - 7) * envelopeSpacing;
+        labels[(size_t)i].setBounds(x, 420, 120, 22);
+        sliders[(size_t)i].setBounds(x, 442, 120, 110);
     }
 }
