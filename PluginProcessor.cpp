@@ -188,16 +188,25 @@ void LOLAudioProcessor::releaseResources() { reverb.reset(); }
 void LOLAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
-    for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch) buffer.clear(ch, 0, buffer.getNumSamples());
+
+    for (int ch = getTotalNumInputChannels(); ch < getTotalNumOutputChannels(); ++ch)
+        buffer.clear(ch, 0, buffer.getNumSamples());
+
     synth.renderNextBlock(buffer, midi, 0, buffer.getNumSamples());
+
     const float wet = *parameters.getRawParameterValue("REVERB");
-    if (wet > 0.0001f && buffer.getNumChannels() >= 2)
+
+    if (wet > 0.0001f)
     {
         reverbParams.wetLevel = wet * 0.45f;
         reverbParams.dryLevel = 1.0f - wet * 0.25f;
         reverb.setParameters(reverbParams);
-        reverb.processStereo(buffer.getWritePointer(0), buffer.getWritePointer(1), buffer.getNumSamples());
+
+        juce::dsp::AudioBlock<float> audioBlock(buffer);
+        juce::dsp::ProcessContextReplacing<float> context(audioBlock);
+        reverb.process(context);
     }
+
     for (int ch = 0; ch < buffer.getNumChannels(); ++ch)
         buffer.applyGain(ch, 0, buffer.getNumSamples(), 0.9f);
 }
