@@ -43,7 +43,11 @@ public:
     juce::AudioProcessorValueTreeState parameters;
     // Values are written through set(), in the parameter's own units.
     void randomize(const std::function<void(const char*, float)>& set);
-    void mutate();   // small random changes to the current sound
+    // Random changes to a few parameters. strength: 0 soft, 1 medium, 2 strong.
+    // Message thread only, like undoMutate().
+    void mutate(int strength);
+    void undoMutate();
+    void clearMutateHistory() { mutateHistory.clear(); }
 
     // Locked parameters are left alone by presets, New Random and Mutate.
     // Message thread only. Saved with the project.
@@ -65,6 +69,8 @@ public:
     std::atomic<float> effectiveLfo2Rate { 5.0f };
 
 private:
+    using Snapshot = std::vector<std::pair<juce::RangedAudioParameter*, float>>;
+    std::vector<Snapshot> mutateHistory;   // values from before each mutation
     mutable juce::SpinLock sampleLock;
     std::shared_ptr<const LOLSample> sample;
     // Keeps replaced samples alive, so the audio thread never frees memory.

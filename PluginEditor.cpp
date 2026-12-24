@@ -157,7 +157,7 @@ static void drawWaves(juce::Graphics& g, const juce::Path& curve, float baseline
     {
         juce::Path wave;
         size_t next = 1;
-        for (float x = points.front().x; x <= points.back().x; x += 1.5f)
+        for (float x = points.front().x; x <= points.back().x; x += 3.0f)
         {
             while (next + 1 < points.size() && points[next].x < x)
                 ++next;
@@ -434,8 +434,8 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
     setup(typeButton, "...", [this]
     {
         juce::PopupMenu menu;
-        const char* types[] = { "Random", "Bass", "Dubstep", "Lead", "Pad", "Pluck", "Keys", "FX" };
-        for (int i = 0; i < 8; ++i)
+        const char* types[] = { "Random", "Bass", "Dubstep", "Lead", "Pad", "Pluck", "Keys", "FX", "Synth" };
+        for (int i = 0; i < 9; ++i)
             menu.addItem(i + 1, types[i], true, i == generateType);
         juce::Component::SafePointer<LOLAudioProcessorEditor> safe(this);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(typeButton)
@@ -444,7 +444,7 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
         {
             if (safe == nullptr || result <= 0)
                 return;
-            const char* names[] = { "Random", "Bass", "Dubstep", "Lead", "Pad", "Pluck", "Keys", "FX" };
+            const char* names[] = { "Random", "Bass", "Dubstep", "Lead", "Pad", "Pluck", "Keys", "FX", "Synth" };
             safe->generateType = result - 1;
             safe->audioProcessor.parameters.state.setProperty("generateType", result - 1, nullptr);
             safe->generateButton.setButtonText(juce::String("New ") + names[result - 1]);
@@ -453,16 +453,37 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
     });
     // The editor is rebuilt each time the window opens, so the chosen type
     // is kept in the processor's state.
-    generateType = juce::jlimit(0, 7, (int)audioProcessor.parameters.state.getProperty("generateType", 0));
+    generateType = juce::jlimit(0, 8, (int)audioProcessor.parameters.state.getProperty("generateType", 0));
     if (generateType > 0)
     {
-        const char* names[] = { "Random", "Bass", "Dubstep", "Lead", "Pad", "Pluck", "Keys", "FX" };
+        const char* names[] = { "Random", "Bass", "Dubstep", "Lead", "Pad", "Pluck", "Keys", "FX", "Synth" };
         generateButton.setButtonText(juce::String("New ") + names[generateType]);
     }
     generateButton.setColour(juce::TextButton::buttonColourId, pink);
     generateButton.setColour(juce::TextButton::textColourOffId, card);
     setup(saveButton, "Save", [this] { savePreset(); });
-    setup(mutateButton, "Mutate", [this] { audioProcessor.mutate(); markCustom(); });
+    setup(mutateButton, "Mutate", {});
+    mutateButton.onLeft = [this]
+    {
+        audioProcessor.mutate((int)audioProcessor.parameters.state.getProperty("mutateStrength", 1));
+        markCustom();
+    };
+    mutateButton.onRight = [this]
+    {
+        juce::PopupMenu menu;
+        const char* names[] = { "Soft", "Medium", "Strong" };
+        const int current = (int)audioProcessor.parameters.state.getProperty("mutateStrength", 1);
+        for (int i = 0; i < 3; ++i)
+            menu.addItem(i + 1, names[i], true, i == current);
+
+        juce::Component::SafePointer<LOLAudioProcessorEditor> safe(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(mutateButton), [safe](int result)
+        {
+            if (safe != nullptr && result > 0)
+                safe->audioProcessor.parameters.state.setProperty("mutateStrength", result - 1, nullptr);
+        });
+    };
+    setup(undoButton, "Undo", [this] { audioProcessor.undoMutate(); markCustom(); });
     setup(loadButton, "Load Sound", [this] { chooseSample(); });
     setup(reverseButton, "Reverse", [this] { markCustom(); });
     setup(loopButton, "Loop", [this] { markCustom(); });
@@ -504,7 +525,7 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
     setResizeLimits(770, 490, 2200, 1400);
     setSize(juce::roundToInt(1100 * saved), juce::roundToInt(700 * saved));
     showPage(0);
-    startTimerHz(60);
+    startTimerHz(30);
     timerCallback();
 }
 
@@ -650,6 +671,7 @@ void LOLAudioProcessorEditor::selectPreset()
         auto xml = juce::XmlDocument::parse(file);
         if (xml != nullptr && xml->hasTagName(audioProcessor.parameters.state.getType()))
         {
+            audioProcessor.clearMutateHistory();
             // Applied value by value (not replaceState), so that locks and
             // unchanged parameters are not touched.
             batching = true;
@@ -667,11 +689,11 @@ void LOLAudioProcessorEditor::selectPreset()
                 xml->getStringAttribute("samplePath"), nullptr);
             audioProcessor.parameters.state.setProperty("presetIndex", -1, nullptr);
             audioProcessor.parameters.state.setProperty("userPreset", file.getFileNameWithoutExtension(), nullptr);
-            audioProcessor.restoreSample();
         }
     }
     else if (id > 0)
     {
+        audioProcessor.clearMutateHistory();
         batching = true;
         loadPreset(id - 1);
         shapePreset(id - 1);
@@ -736,19 +758,6 @@ void LOLAudioProcessorEditor::useSample(const juce::File& file)
     markCustom();
 }
 
-bool LOLAudioProcessorEditor::isInterestedInFileDrag(const juce::StringArray& files)
-{
-    return !files.isEmpty() && juce::File(files[0]).hasFileExtension("wav;aif;aiff;flac;ogg;mp3");
-}
-
-void LOLAudioProcessorEditor::filesDropped(const juce::StringArray& files, int, int)
-{
-    if (!isInterestedInFileDrag(files))
-        return;
-    useSample(juce::File(files[0]));
-    showPage(3);   // shows the name of the loaded sound
-}
-
 void LOLAudioProcessorEditor::timerCallback()
 {
     const auto samplePath = audioProcessor.parameters.state.getProperty("samplePath", "").toString();
@@ -797,7 +806,7 @@ void LOLAudioProcessorEditor::timerCallback()
     }
 
     const bool silent = level < 0.003f;
-    idlePhase += 0.045f;
+    idlePhase += 0.09f;
     for (int i = 0; i < 160; ++i)
     {
         const float t = (float)i / 159.0f;
@@ -806,19 +815,19 @@ void LOLAudioProcessorEditor::timerCallback()
             ? std::sin(juce::MathConstants<float>::pi * t)
                   * (0.22f * std::sin(t * 11.0f - idlePhase) + 0.12f * std::sin(t * 23.0f + idlePhase * 1.7f))
             : line[(size_t)i] / juce::jmax(0.1f, level);
-        shownLine[(size_t)i] += 0.5f * (target - shownLine[(size_t)i]);
+        shownLine[(size_t)i] += 0.75f * (target - shownLine[(size_t)i]);
     }
     // The glow rises quickly with the sound and fades slowly.
-    glow = juce::jmax(juce::jmin(1.0f, level * 3.0f), glow * 0.93f);
+    glow = juce::jmax(juce::jmin(1.0f, level * 3.0f), glow * 0.865f);
 
-    if (++tick % 3 == 0)
+    if (++tick % 2 == 0)
     {
         history.push_front(shownLine);
         if (history.size() > 18)
             history.pop_back();
     }
 
-    lfoPhase += audioProcessor.effectiveLfoRate.load() / 60.0f;
+    lfoPhase += audioProcessor.effectiveLfoRate.load() / 30.0f;
     lfoPhase -= std::floor(lfoPhase);
 
     for (auto* graph : { &timbreGraph, &filterGraph, &envelopeGraph })
@@ -1290,6 +1299,7 @@ void LOLAudioProcessorEditor::shapePreset(int presetIndex)
 
 void LOLAudioProcessorEditor::generate(int type)
 {
+    audioProcessor.clearMutateHistory();
     batching = true;
     audioProcessor.randomize([this](const char* id, float value) { setParameter(id, value); });
     markCustom();
@@ -1302,7 +1312,7 @@ void LOLAudioProcessorEditor::generate(int type)
     }
     // Most "Random" sounds start from one of the styles; the rest are completely free.
     if (type == 0 && random.nextInt(3) != 0)
-        type = 1 + random.nextInt(7);
+        type = 1 + random.nextInt(8);
 
     if (type == 0)
     {
@@ -1359,7 +1369,13 @@ void LOLAudioProcessorEditor::generate(int type)
             set("DECAY", 0.6f, 1.8f); set("SUSTAIN", 0.1f, 0.4f); set("RELEASE", 0.25f, 0.9f);
             set("CHORUS", 0.0f, 0.7f);
             break;
-        default: // FX
+        case 8: // Synth: bright, wide, polyphonic
+            setParameter("SHAPE_A", 1.0f); set("CUTOFF", 3500.0f, 10000.0f); set("UNISON", 0.55f, 0.95f);
+            set("ATTACK", 0.004f, 0.03f); set("DECAY", 0.4f, 1.2f); set("SUSTAIN", 0.6f, 0.85f);
+            set("RELEASE", 0.25f, 0.7f); set("CHORUS", 0.2f, 0.6f); set("DELAY", 0.1f, 0.35f);
+            set("REVERB", 0.12f, 0.35f);
+            break;
+        case 7: // FX
             set("NOISE", 0.0f, 0.6f); set("FM_DEEP", 0.3f, 0.9f); set("FM_RATIO", 0.5f, 14.0f);
             pick("FILTER_TYPE", 0, 3); set("CUTOFF", 600.0f, 6000.0f); set("LFO", 0.4f, 1.0f);
             set("LFO_RATE", 0.1f, 12.0f); set("PITCH_ENV", 0.0f, 0.8f); set("DELAY", 0.2f, 0.6f);
@@ -1368,7 +1384,7 @@ void LOLAudioProcessorEditor::generate(int type)
     }
 
     // Each type has several styles, so two results of one type can differ a lot.
-    const int style = random.nextInt(4);
+    const int style = random.nextInt(6);
     switch (type)
     {
         case 1: // Bass: clean, reese, FM, acid
@@ -1402,6 +1418,55 @@ void LOLAudioProcessorEditor::generate(int type)
             if (style == 1) { setParameter("FM_DEEP", 0.0f); setParameter("SHAPE_A", 0.0f); set("SUB", 0.3f, 0.6f); set("SUSTAIN", 0.8f, 1.0f); }
             if (style == 2) { setParameter("FM_RATIO", random.nextBool() ? 3.5f : 7.0f); set("DECAY", 1.8f, 3.0f); set("RELEASE", 1.0f, 2.5f); set("REVERB", 0.25f, 0.5f); }
             if (style == 3) { set("CUTOFF", 1200.0f, 3000.0f); set("NOISE", 0.02f, 0.08f); set("DRIVE", 0.1f, 0.3f); }
+            break;
+        case 8: // Synth: brass, 80s poly, trance stab, screamer (others: supersaw)
+            if (style == 1) { set("CUTOFF", 500.0f, 1200.0f); set("FENV", 0.5f, 0.75f); set("ATTACK", 0.04f, 0.12f); setParameter("DELAY", 0.0f); }
+            if (style == 2) { setParameter("SHAPE_A", 2.0f); setParameter("SHAPE_B", 1.0f); set("OSC_MIX", 0.35f, 0.55f); set("MOVEMENT", 0.5f, 0.85f); set("CHORUS", 0.6f, 0.95f); }
+            if (style == 3) { set("CUTOFF", 800.0f, 2000.0f); set("FENV", 0.55f, 0.8f); set("DECAY", 0.2f, 0.4f); set("SUSTAIN", 0.1f, 0.3f); set("DELAY", 0.3f, 0.5f); }
+            if (style == 4) { set("RESONANCE", 0.45f, 0.7f); set("DRIVE", 0.2f, 0.45f); set("FOLD", 0.15f, 0.4f); set("CUTOFF", 1800.0f, 4500.0f); set("UNISON", 0.2f, 0.45f); }
+            if (style == 5) { set("OSC_C", 0.35f, 0.6f); setParameter("DETUNE", 12.0f); set("REVERB", 0.3f, 0.5f); }
+            break;
+        default:
+            break;
+    }
+
+    // Styles 4 and 5: two more characters for every type.
+    auto lfo2 = [this, &set](int target, float depthLow, float depthHigh, float rateLow, float rateHigh)
+    {
+        setParameter("LFO2_TARGET", (float)target);   // 0 pitch, 1 volume, 2 fold, 3 mix
+        set("LFO2_DEPTH", depthLow, depthHigh);
+        set("LFO2_RATE", rateLow, rateHigh);
+    };
+    const bool four = style == 4, five = style == 5;
+    switch (type)
+    {
+        case 1: // Bass: hollow, growl
+            if (four) { setParameter("SHAPE_A", 2.0f); setParameter("SHAPE_B", 0.0f); set("OSC_MIX", 0.3f, 0.55f); set("CUTOFF", 500.0f, 1100.0f); }
+            if (five) { set("FOLD", 0.25f, 0.55f); lfo2(3, 0.4f, 0.8f, 2.0f, 6.0f); }
+            break;
+        case 2: // Dubstep: talking, screech
+            if (four) { setParameter("FILTER_TYPE", 1.0f); set("CUTOFF", 700.0f, 1800.0f); lfo2(2, 0.3f, 0.7f, 2.0f, 9.0f); }
+            if (five) { set("OSC_C", 0.3f, 0.6f); setParameter("DETUNE", 12.0f); set("CUTOFF", 1500.0f, 4000.0f); pick("FM_RATIO", 2, 5); }
+            break;
+        case 3: // Lead: vocal vibrato, fifths
+            if (four) { pick("SHAPE_A", 2, 3); lfo2(0, 0.1f, 0.25f, 4.5f, 6.5f); set("CUTOFF", 2000.0f, 5000.0f); }
+            if (five) { set("OSC_C", 0.4f, 0.65f); setParameter("DETUNE", 7.0f); }
+            break;
+        case 4: // Pad: evolving, glass
+            if (four) { lfo2(3, 0.5f, 1.0f, 0.1f, 0.6f); set("MOVEMENT", 0.4f, 0.8f); }
+            if (five) { setParameter("SHAPE_A", 0.0f); set("FM_DEEP", 0.15f, 0.4f); setParameter("FM_RATIO", 3.5f); set("CUTOFF", 6000.0f, 12000.0f); }
+            break;
+        case 5: // Pluck: hollow, wooden
+            if (four) { setParameter("FILTER_TYPE", 1.0f); set("CUTOFF", 700.0f, 2500.0f); set("RESONANCE", 0.3f, 0.6f); }
+            if (five) { setParameter("SHAPE_A", 3.0f); set("FOLD", 0.2f, 0.5f); set("DECAY", 0.08f, 0.25f); set("CUTOFF", 1500.0f, 4000.0f); }
+            break;
+        case 6: // Keys: tremolo, clav
+            if (four) { lfo2(1, 0.3f, 0.65f, 3.5f, 6.5f); }
+            if (five) { setParameter("SHAPE_A", 2.0f); setParameter("FM_DEEP", 0.0f); set("FENV", 0.4f, 0.7f); set("DECAY", 0.25f, 0.6f); }
+            break;
+        case 7: // FX: siren, stutter
+            if (four) { lfo2(0, 0.8f, 1.0f, 0.2f, 3.0f); set("SUSTAIN", 0.7f, 1.0f); }
+            if (five) { lfo2(1, 0.8f, 1.0f, 6.0f, 12.0f); set("SUSTAIN", 0.7f, 1.0f); }
             break;
         default:
             break;
@@ -1443,7 +1508,7 @@ void LOLAudioProcessorEditor::drawWaveform(juce::Graphics& g)
     };
 
     // Older snapshots recede into the distance.
-    for (int layer = (int)history.size() - 1; layer > 0; --layer)
+    for (int layer = (int)history.size() - 1; layer > 0; layer -= 2)
     {
         const float depth = (float)layer / 18.0f;
         const float left = 50.0f + depth * 165.0f, width = 1000.0f - depth * 330.0f;
@@ -1466,7 +1531,7 @@ void LOLAudioProcessorEditor::drawWaveform(juce::Graphics& g)
     g.fillPath(fill);
 
     // Neon glow: wide faint strokes under a thin bright one.
-    for (const auto& pass : { std::pair<float, float> { 16.0f, 0.07f }, { 9.0f, 0.14f },
+    for (const auto& pass : { std::pair<float, float> { 9.0f, 0.14f },
                               { 5.0f, 0.35f }, { 2.6f, 1.0f } })
     {
         auto gradient = brand(50.0f, 1050.0f);
@@ -1479,7 +1544,7 @@ void LOLAudioProcessorEditor::drawWaveform(juce::Graphics& g)
     g.strokePath(front, juce::PathStrokeType(1.6f));
 }
 
-void LOLAudioProcessorEditor::paint(juce::Graphics& g)
+void LOLAudioProcessorEditor::drawBackdrop(juce::Graphics& g)
 {
     g.fillAll(page_);
     g.addTransform(juce::AffineTransform::scale(uiScale));
@@ -1526,8 +1591,7 @@ void LOLAudioProcessorEditor::paint(juce::Graphics& g)
                    juce::Justification::centredLeft);
     };
 
-    panel(540, 16, 280, 44, "");
-    drawWaveform(g);
+    panel(574, 16, 212, 44, "");
     panel(28, 564, 1044, 120, "");
 
     if (page == 0)
@@ -1546,6 +1610,40 @@ void LOLAudioProcessorEditor::paint(juce::Graphics& g)
         panel(28, 322, 330, 226, "Filter LFO");
         panel(376, 322, 312, 226, "LFO 2");
         panel(706, 322, 366, 226, "Motion");
+    }
+    else if (page == 3)
+    {
+        panel(28, 322, 1044, 226, "Your Sound");
+    }
+    else
+    {
+        panel(28, 322, 360, 226, "Distortion");
+        panel(406, 322, 306, 226, "Harmonics");
+        panel(730, 322, 342, 226, "Space");
+    }
+}
+
+void LOLAudioProcessorEditor::paint(juce::Graphics& g)
+{
+    const float pixels = g.getInternalContext().getPhysicalPixelScaleFactor();
+    const int width = juce::roundToInt((float)getWidth() * pixels);
+    const int height = juce::roundToInt((float)getHeight() * pixels);
+
+    if (backdrop.getWidth() != width || backdrop.getHeight() != height || backdropPage != page)
+    {
+        backdrop = juce::Image(juce::Image::RGB, juce::jmax(1, width), juce::jmax(1, height), true);
+        juce::Graphics cached(backdrop);
+        cached.addTransform(juce::AffineTransform::scale(pixels));
+        drawBackdrop(cached);
+        backdropPage = page;
+    }
+    g.drawImage(backdrop, getLocalBounds().toFloat());
+
+    g.addTransform(juce::AffineTransform::scale(uiScale));
+    drawWaveform(g);
+
+    if (page == 1)
+    {
         juce::Path sine;
         const float cycles = 1.0f + audioProcessor.effectiveLfoRate.load() * 0.5f;
         for (int x = 0; x <= 286; ++x)
@@ -1557,16 +1655,6 @@ void LOLAudioProcessorEditor::paint(juce::Graphics& g)
         }
         g.setGradientFill(brand(50.0f, 336.0f));
         g.strokePath(sine, juce::PathStrokeType(5.5f));
-    }
-    else if (page == 3)
-    {
-        panel(28, 322, 1044, 226, "Your Sound");
-    }
-    else
-    {
-        panel(28, 322, 360, 226, "Distortion");
-        panel(406, 322, 306, 226, "Harmonics");
-        panel(730, 322, 342, 226, "Space");
     }
 }
 
@@ -1588,8 +1676,10 @@ void LOLAudioProcessorEditor::resized()
         filterButtons[(size_t)i].setBounds(400 + i * 102, 504, 96, 30);
     }
     for (int i = 0; i < 4; ++i)
-        tabs[(size_t)i].setBounds(545 + i * 68, 22, 66, 32);
-    mutateButton.setBounds(828, 18, 86, 40);
+        tabs[(size_t)i].setBounds(579 + i * 68, 22, 66, 32);
+    tabs[3].setVisible(false);   // the Sample page is switched off
+    undoButton.setBounds(790, 22, 48, 36);
+    mutateButton.setBounds(842, 18, 72, 40);
     loadButton.setBounds(100, 390, 180, 42);
     sampleName.setBounds(50, 440, 280, 24);
     reverseButton.setBounds(880, 410, 120, 36);

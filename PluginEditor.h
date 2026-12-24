@@ -17,6 +17,20 @@ public:
     void mouseUp(const juce::MouseEvent& e) override   { if (!e.mods.isPopupMenu()) juce::Slider::mouseUp(e); }
 };
 
+// Left click and right click (or ctrl-click) do different things.
+class LOLMenuButton final : public juce::TextButton
+{
+public:
+    std::function<void()> onLeft, onRight;
+
+private:
+    void clicked(const juce::ModifierKeys& mods) override
+    {
+        if (auto& action = mods.isPopupMenu() ? onRight : onLeft)
+            action();
+    }
+};
+
 class LOLLookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
@@ -57,8 +71,7 @@ private:
 };
 
 class LOLAudioProcessorEditor final : public juce::AudioProcessorEditor,
-                                      private juce::Timer,
-                                      public juce::FileDragAndDropTarget
+                                      private juce::Timer
 {
 public:
     explicit LOLAudioProcessorEditor(LOLAudioProcessor&);
@@ -67,9 +80,6 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
     void generate(int type);   // 0 = fully random
-    // An audio file dragged in from the DAW's browser or the file manager.
-    bool isInterestedInFileDrag(const juce::StringArray& files) override;
-    void filesDropped(const juce::StringArray& files, int x, int y) override;
     void mouseUp(const juce::MouseEvent&) override;
 
 private:
@@ -97,7 +107,8 @@ private:
     juce::TextButton generateButton, typeButton, saveButton, previousButton, nextButton;
     std::array<juce::TextButton, 4> tabs;
     std::array<juce::TextButton, 3> filterButtons;
-    juce::TextButton mutateButton, loadButton, reverseButton, loopButton;
+    LOLMenuButton mutateButton;
+    juce::TextButton undoButton, loadButton, reverseButton, loopButton;
     juce::Label sampleName;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> reverseAttachment, loopAttachment;
     std::unique_ptr<juce::FileChooser> chooser;
@@ -107,6 +118,10 @@ private:
     std::deque<std::array<float, 160>> history;
     int page = 0, shownPresetId = -1;
     int generateType = 0;   // last choice in the type menu
+    // Everything that does not move, drawn once and reused on every frame.
+    juce::Image backdrop;
+    int backdropPage = -1;
+    void drawBackdrop(juce::Graphics&);
     float uiScale = 0.8f;   // window size relative to the 1100 x 700 layout
     float lfoPhase = 0.0f;
     // Waveform animation

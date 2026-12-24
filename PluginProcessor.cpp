@@ -267,8 +267,8 @@ public:
         const double lfoIncrement = lfoRate / sampleRate;
         const double narrow = std::sqrt(spread);
 
-        const float sampleLevel = load("SMP_LEVEL");
-        const float synthLevel = load("SYNTH_LEVEL");
+        const float sampleLevel = 0.0f;   // added sounds are switched off
+        const float synthLevel = 1.0f;
         const bool reversed = load("SMP_REVERSE") > 0.5f, looped = load("SMP_LOOP") > 0.5f;
         const double sampleStep = sample == nullptr ? 0.0
             : noteRatio * bend * std::pow(2.0, load("SMP_PITCH") / 12.0) * sample->sampleRate / sampleRate;
@@ -308,7 +308,7 @@ public:
             float fold = smoothFold.getNextValue();
             float oscMix = smoothMix.getNextValue();
             const float lfo2Depth = smoothLfo2.getNextValue();
-            const float lfo2 = (float)std::sin(twoPi * lfo2Phase);
+            const float lfo2 = lfo2Depth > 0.0f ? (float)std::sin(twoPi * lfo2Phase) : 0.0f;
             float tremolo = 1.0f;
             if (lfo2Target == 1)
                 tremolo = 1.0f - lfo2Depth * (0.5f - 0.5f * lfo2);
@@ -836,38 +836,93 @@ void LOLAudioProcessor::randomize(const std::function<void(const char*, float)>&
         setFloat("CUTOFF", range(300.0f, 3000.0f));
 }
 
-void LOLAudioProcessor::mutate()
+void LOLAudioProcessor::mutate(int strength)
 {
+    strength = juce::jlimit(0, 2, strength);
     auto& random = juce::Random::getSystemRandom();
-    auto change = [this](juce::RangedAudioParameter& parameter, float value)
+    auto real = [this](const char* id) { return parameters.getRawParameterValue(id)->load(); };
+
+    // Only settings that change colour and space without breaking the sound.
+    // Noise, fold, drive, FM, resonance, attack and wave shapes are never touched.
+    // step is the largest change at "medium", in the parameter's own units.
+    struct Target { const char* id; float step, low, high; };
+    const Target targets[] = {
+        { "CUTOFF",   0.4f,  200.0f, 18000.0f },   // step is in octaves
+        { "OSC_MIX",  0.10f, 0.0f, 0.6f },
+        { "MOVEMENT", 0.12f, 0.0f, 0.7f },
+        { "DECAY",    0.20f, 0.05f, 4.0f },        // step is a fraction of the value
+        { "RELEASE",  0.20f, 0.05f, 4.0f },        // same
+        { "UNISON",   0.12f, 0.0f, 0.8f },
+        { "SUB",      0.08f, 0.0f, 0.6f },
+        { "FENV",     0.10f, 0.0f, 0.7f },
+        { "CHORUS",   0.15f, 0.0f, 0.7f },
+        { "DELAY",    0.08f, 0.0f, 0.4f },
+        { "REVERB",   0.08f, 0.0f, 0.4f } };
+
+    std::vector<Target> candidates;
+    for (const auto& target : targets)
     {
-        if (isLocked(parameter.getParameterID()))
-            return;
-
-        parameter.beginChangeGesture();
-        parameter.setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, value));
-        parameter.endChangeGesture();
-    };
-
-    for (auto id : { "OSC_MIX", "FM", "SUB", "DRIVE", "CUTOFF", "RESONANCE", "MOVEMENT", "ATTACK",
-                     "DECAY", "SUSTAIN", "RELEASE", "OSC_C", "REVERB", "UNISON", "FENV", "LFO",
-                     "LFO_RATE", "LFO2_DEPTH", "LFO2_RATE", "FM_DEEP", "NOISE", "CHORUS", "DELAY", "FOLD", "SMP_START" })
-        if (auto* parameter = parameters.getParameter(id))
-            if (random.nextBool() && (juce::String(id) != "SMP_START" || hasSample()))
-                change(*parameter, parameter->getValue() + (random.nextFloat() - 0.5f) * 0.24f);
-
-    if (hasSample())
-    {
-        if (random.nextInt(6) == 0)
-            if (auto* parameter = parameters.getParameter("SMP_REVERSE"))
-                change(*parameter, parameter->getValue() > 0.5f ? 0.0f : 1.0f);
-        if (random.nextInt(4) == 0)
-            if (auto* parameter = parameters.getParameter("SMP_PITCH"))
-            {
-                const float steps[] = { -12.0f, -7.0f, 0.0f, 7.0f, 12.0f };
-                change(*parameter, parameter->convertTo0to1(steps[random.nextInt(5)]));
-            }
+        const juce::String id(target.id);
+        // Anything that is switched off stays off.
+        const bool off = real(target.id) <= 0.0f && id != "OSC_MIX" && id != "MOVEMENT";
+        if (!off && !isLocked(id))
+            candidates.push_back(target);
     }
+
+    Snapshot before;
+    const int howMany[] = { 2, 3, 5 };
+    const float amount[] = { 0.5f, 1.0f, 1.8f };
+
+    for (int n = 0; n < howMany[strength] && !candidates.empty(); ++n)
+    {
+        const int index = random.nextInt((int)candidates.size());
+        const auto target = candidates[(size_t)index];
+        candidates.erase(candidates.begin() + index);
+
+        const juce::String id(target.id);
+        auto* parameter = parameters.getParameter(id);
+        const float old = real(target.id);
+        const float shift = (random.nextFloat() * 2.0f - 1.0f) * target.step * amount[strength];
+
+        float value = old + shift;
+        if (id == "CUTOFF")
+            value = old * std::pow(2.0f, shift);
+        else if (id == "DECAY" || id == "RELEASE")
+            value = old * (1.0f + shift);
+
+        // A value already outside the safe range must not jump into it.
+        value = juce::jlimit(juce::jmin(target.low, old), juce::jmax(target.high, old), value);
+        if (id == "CUTOFF" && real("FILTER_TYPE") > 0.5f)
+            value = juce::jmin(value, juce::jmax(old, 6000.0f));
+
+        before.push_back({ parameter, parameter->getValue() });
+        parameter->beginChangeGesture();
+        parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
+        parameter->endChangeGesture();
+    }
+
+    if (!before.empty())
+    {
+        mutateHistory.push_back(std::move(before));
+        if (mutateHistory.size() > 20)
+            mutateHistory.erase(mutateHistory.begin());
+    }
+}
+
+void LOLAudioProcessor::undoMutate()
+{
+    if (mutateHistory.empty())
+        return;
+
+    for (const auto& [parameter, value] : mutateHistory.back())
+        if (!isLocked(parameter->getParameterID()))
+        {
+            parameter->beginChangeGesture();
+            parameter->setValueNotifyingHost(value);
+            parameter->endChangeGesture();
+        }
+
+    mutateHistory.pop_back();
 }
 
 std::shared_ptr<const LOLSample> LOLAudioProcessor::currentSample() const
@@ -936,7 +991,6 @@ void LOLAudioProcessor::setStateInformation(const void* data, int size)
     if (xml && xml->hasTagName(parameters.state.getType()))
     {
         parameters.replaceState(juce::ValueTree::fromXml(*xml));
-        restoreSample();
     }
 }
 
