@@ -520,7 +520,7 @@ void LOLAudioProcessorEditor::timerCallback()
         filterButtons[(size_t)i].setToggleState(i == filter, juce::dontSendNotification);
 
     // Keep the last 18 snapshots of the output for the layered waveform.
-    constexpr int size = LOLAudioProcessor::scopeSize;
+    static constexpr int size = LOLAudioProcessor::scopeSize;
     const int newest = audioProcessor.scopePosition.load(std::memory_order_relaxed);
     auto sample = [this, newest](int i)
     { return audioProcessor.scope[(size_t)((newest + i) % size)].load(std::memory_order_relaxed); };
