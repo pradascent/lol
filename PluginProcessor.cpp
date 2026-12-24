@@ -126,8 +126,9 @@ public:
         declickSample = {};
     }
 
-    void startNote(int midiNote, float velocity, juce::SynthesiserSound*, int) override
+    void startNote(int midiNote, float velocity, juce::SynthesiserSound*, int wheel) override
     {
+        pitchWheelMoved(wheel);
         frequency = juce::MidiMessage::getMidiNoteInHertz(midiNote);
         amplitude = velocity;
         phaseA = phaseB = phaseC = phaseSub = 0.0;
@@ -164,7 +165,11 @@ public:
         }
     }
 
-    void pitchWheelMoved(int) override {}
+    void pitchWheelMoved(int value) override
+    {
+        // +/- 2 semitones
+        bend = std::pow(2.0, (value - 8192) / 8192.0 * 2.0 / 12.0);
+    }
     void controllerMoved(int, int) override {}
 
     void renderNextBlock(juce::AudioBuffer<float>& output, int startSample, int numSamples) override
@@ -215,10 +220,10 @@ public:
         // Movement is now a small musical detune in cents, not a 12% pitch jump.
         const double detuneB = std::pow(2.0, (movement * 12.0) / 1200.0);
         const double detuneC = std::pow(2.0, oscCDetune / 1200.0);
-        const double incrementA = frequency / sampleRate;
-        const double incrementB = frequency * detuneB / sampleRate;
-        const double incrementC = frequency * detuneC / sampleRate;
-        const double incrementSub = (frequency * 0.5) / sampleRate;
+        const double incrementA = frequency * bend / sampleRate;
+        const double incrementB = frequency * bend * detuneB / sampleRate;
+        const double incrementC = frequency * bend * detuneC / sampleRate;
+        const double incrementSub = (frequency * bend * 0.5) / sampleRate;
 
         auto levelA = WaveBank::levelFor(incrementA);
         auto levelB = WaveBank::levelFor(incrementB);
@@ -252,6 +257,7 @@ public:
         const float pitchEnvDecay = (float)std::exp(-1.0 / (0.035 * sampleRate));
         double pitch = 1.0;
 
+        const float fold = parameters.getRawParameterValue("FOLD")->load();
         const float driveGain = 1.0f + drive * 5.0f;
         const float outputGain = 0.19f;
 
@@ -285,9 +291,10 @@ public:
             }
 
             // FM is deliberately subtle at low settings. It is not always-on.
+            const float wob = 0.5f + 0.5f * (float)std::sin(twoPi * lfoPhase);
             const float phaseMod = (float)std::sin(twoPi * phaseB) * fmAmount * 0.045f
                                  + (float)std::sin(twoPi * phaseFm) * fmDeep
-                                       * (0.15f + 0.6f * filterEnv);
+                                       * (0.15f + 0.6f * filterEnv + 1.2f * lfoDepth * wob);
             const float oscA = waveBank.read(shapeA, levelA, phaseA + phaseMod);
             const float oscB = waveBank.read(shapeB, levelB, phaseB);
             const float oscC = waveBank.read(4, levelC, phaseC);
@@ -317,7 +324,8 @@ public:
                 const float filtered = filterType == 1 ? v1
                                      : filterType == 2 ? sample - k * v1 - v2
                                      : v2;
-                lastSample[ch] = filtered * env * amplitude * outputGain;
+                const float shaped = fold > 0.001f ? std::sin(filtered * (1.0f + fold * 6.0f)) : filtered;
+                lastSample[ch] = shaped * env * amplitude * outputGain;
             }
 
             if (right != nullptr)
@@ -365,6 +373,7 @@ private:
     juce::AudioProcessorValueTreeState& parameters;
     juce::ADSR envelope;
     double frequency = 110.0;
+    double bend = 1.0;
     double phaseA = 0.0, phaseB = 0.0, phaseC = 0.0, phaseSub = 0.0;
     float amplitude = 0.0f;
     std::array<float, 2> filterIC1 {}, filterIC2 {};
@@ -442,7 +451,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout LOLAudioProcessor::createPar
     layout.push_back(std::make_unique<Choice>("FILTER_TYPE", "Filter Type",
         juce::StringArray{ "Low-pass", "Band-pass", "High-pass" }, 0));
     layout.push_back(std::make_unique<Float>("CHORUS", "Chorus", 0.0f, 1.0f, 0.0f));
-    layout.push_back(std::make_unique<Float>("DELAY", "Delay", 0.0f, 1.0f, 0.0f));
+    layout.push_back(std::make_unique<Float>("DELAY", "Delay", 0.0f, 1.0f, 0.2f));
+    layout.push_back(std::make_unique<Float>("FOLD", "Fold", 0.0f, 1.0f, 0.0f));
 
     return { layout.begin(), layout.end() };
 }
@@ -527,7 +537,18 @@ void LOLAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     reverb.process(context);
 
     for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
-        buffer.applyGain(channel, 0, buffer.getNumSamples(), 0.88f);
+    {
+        // Output gain with a soft ceiling: unchanged below 0.8, never above 1.0.
+        auto* data = buffer.getWritePointer(channel);
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+        {
+            float x = data[i] * 0.88f;
+            const float a = std::abs(x);
+            if (a > 0.8f)
+                x = std::copysign(0.8f + 0.2f * std::tanh((a - 0.8f) / 0.2f), x);
+            data[i] = x;
+        }
+    }
 
     if (buffer.getNumChannels() > 0)
     {
@@ -593,6 +614,7 @@ void LOLAudioProcessor::randomize()
     setFloat("FILTER_TYPE", random.nextInt(5) == 0 ? (float)(1 + random.nextInt(2)) : 0.0f);
     setFloat("CHORUS", random.nextInt(3) == 0 ? range(0.3f, 1.0f) : 0.0f);
     setFloat("DELAY", random.nextInt(3) == 0 ? range(0.15f, 0.6f) : 0.0f);
+    setFloat("FOLD", random.nextInt(3) == 0 ? range(0.2f, 0.7f) : 0.0f);
     if (pluck)
         setFloat("CUTOFF", range(300.0f, 3000.0f));
 }
