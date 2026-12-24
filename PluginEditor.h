@@ -99,11 +99,13 @@ private:
     std::array<juce::Label, 4> macroLabels;
     LOLGraph timbreGraph, filterGraph, envelopeGraph;
 
-    juce::ComboBox shapeA, shapeB, presetBox, lfo2Target;
+    juce::ComboBox shapeA, shapeB, presetBox, lfo2Target, arpMode, arpRate, arpOctaves, distType, slope;
     juce::TextButton syncButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> syncAttachment;
     std::vector<juce::RangedAudioParameter*> heldGestures;   // open while a macro is dragged
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAAttachment, shapeBAttachment, lfo2Attachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAAttachment, shapeBAttachment, lfo2Attachment,
+        arpModeAttachment, arpRateAttachment, arpOctavesAttachment,
+        distTypeAttachment, slopeAttachment;
     juce::TextButton generateButton, typeButton, saveButton, previousButton, nextButton;
     std::array<juce::TextButton, 4> tabs;
     std::array<juce::TextButton, 3> filterButtons;
@@ -122,6 +124,7 @@ private:
     juce::Image backdrop;
     int backdropPage = -1;
     void drawBackdrop(juce::Graphics&);
+    void drawPowerPictures(juce::Graphics&);
     float uiScale = 0.8f;   // window size relative to the 1100 x 700 layout
     float lfoPhase = 0.0f;
     // Waveform animation

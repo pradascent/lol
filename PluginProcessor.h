@@ -67,6 +67,8 @@ public:
     // LFO speed in use (follows the host tempo when SYNC is on).
     std::atomic<float> effectiveLfoRate { 3.0f };
     std::atomic<float> effectiveLfo2Rate { 5.0f };
+    std::atomic<float> wobbleRate { 4.0f };   // WOBBLE macro: eighth notes of the host tempo
+    std::array<std::atomic<float>, 3> ottMeter {};   // low, mid, high level, 0..1, for the editor
 
 private:
     using Snapshot = std::vector<std::pair<juce::RangedAudioParameter*, float>>;
@@ -88,6 +90,22 @@ private:
     int maxBlockSize = 0;
 
     void renderSynth(juce::AudioBuffer<float>&, juce::MidiBuffer&);
+
+    // Arpeggiator (audio thread only): turns held keys into a note pattern.
+    void runArpeggiator(const juce::MidiBuffer& input, int numSamples, double bpm, int mode);
+    void resetArpeggiator();
+    std::array<float, 128> arpHeld {};     // velocity of each held key, 0 = up
+    juce::MidiBuffer arpMidi;
+    int arpNote = -1, arpStep = 0, arpChannel = 1;
+    double arpToNext = 0.0, arpToOff = 0.0;
+    bool arpWasOn = false;
+
+    // OTT: three-band up and down compression, after the effects.
+    void processOtt(juce::AudioBuffer<float>&, float amount);
+    juce::dsp::LinkwitzRileyFilter<float> ottLow, ottRest, ottMid, ottHigh, ottAllpass;
+    std::array<float, 3> ottLevel {}, ottGain { 1.0f, 1.0f, 1.0f };
+    int ottCounter = 0;
+    bool ottWasOn = false;
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
