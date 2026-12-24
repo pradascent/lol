@@ -41,8 +41,14 @@ public:
     void setStateInformation(const void*, int) override;
 
     juce::AudioProcessorValueTreeState parameters;
-    void randomize();
+    // Values are written through set(), in the parameter's own units.
+    void randomize(const std::function<void(const char*, float)>& set);
     void mutate();   // small random changes to the current sound
+
+    // Locked parameters are left alone by presets, New Random and Mutate.
+    // Message thread only. Saved with the project.
+    bool isLocked(const juce::String& id) const;
+    void setLocked(const juce::String& id, bool shouldBeLocked);
 
     // Message thread only. An empty path or unreadable file returns false.
     bool loadSample(const juce::File&);
@@ -56,6 +62,7 @@ public:
     std::atomic<int> scopePosition { 0 };
     // LFO speed in use (follows the host tempo when SYNC is on).
     std::atomic<float> effectiveLfoRate { 3.0f };
+    std::atomic<float> effectiveLfo2Rate { 5.0f };
 
 private:
     mutable juce::SpinLock sampleLock;

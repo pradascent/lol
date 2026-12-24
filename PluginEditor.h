@@ -8,6 +8,15 @@
 #include <memory>
 #include <vector>
 
+// Right click (or ctrl-click) locks a control, so it must not move the value.
+class LOLSlider final : public juce::Slider
+{
+public:
+    void mouseDown(const juce::MouseEvent& e) override { if (!e.mods.isPopupMenu()) juce::Slider::mouseDown(e); }
+    void mouseDrag(const juce::MouseEvent& e) override { if (!e.mods.isPopupMenu()) juce::Slider::mouseDrag(e); }
+    void mouseUp(const juce::MouseEvent& e) override   { if (!e.mods.isPopupMenu()) juce::Slider::mouseUp(e); }
+};
+
 class LOLLookAndFeel final : public juce::LookAndFeel_V4
 {
 public:
@@ -15,6 +24,11 @@ public:
     void drawRotarySlider(juce::Graphics&, int x, int y, int width, int height,
                           float position, float startAngle, float endAngle, juce::Slider&) override;
     void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
+    // Bold text everywhere.
+    juce::Font getLabelFont(juce::Label&) override;
+    juce::Font getTextButtonFont(juce::TextButton&, int buttonHeight) override;
+    juce::Font getComboBoxFont(juce::ComboBox&) override;
+    juce::Font getPopupMenuFont() override;
 };
 
 // A graph with draggable points that edit plugin parameters.
@@ -34,6 +48,7 @@ private:
     float get(const char* id) const;            // normalised 0..1
     void set(const char* id, float value);
     std::array<juce::Point<float>, 4> envelopePoints() const;
+    std::vector<const char*> parameterIDs() const;
 
     LOLAudioProcessor& processor;
     const Type type;
@@ -42,7 +57,8 @@ private:
 };
 
 class LOLAudioProcessorEditor final : public juce::AudioProcessorEditor,
-                                      private juce::Timer
+                                      private juce::Timer,
+                                      public juce::FileDragAndDropTarget
 {
 public:
     explicit LOLAudioProcessorEditor(LOLAudioProcessor&);
@@ -51,12 +67,15 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
     void generate(int type);   // 0 = fully random
+    // An audio file dragged in from the DAW's browser or the file manager.
+    bool isInterestedInFileDrag(const juce::StringArray& files) override;
+    void filesDropped(const juce::StringArray& files, int x, int y) override;
     void mouseUp(const juce::MouseEvent&) override;
 
 private:
     struct Knob
     {
-        juce::Slider slider;
+        LOLSlider slider;
         juce::Label label;
         std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
         int page = 0;
@@ -66,15 +85,15 @@ private:
     LOLLookAndFeel lookAndFeel;   // declared before the components that use it
 
     std::vector<std::unique_ptr<Knob>> knobs;
-    std::array<juce::Slider, 4> macros;
+    std::array<LOLSlider, 4> macros;
     std::array<juce::Label, 4> macroLabels;
     LOLGraph timbreGraph, filterGraph, envelopeGraph;
 
-    juce::ComboBox shapeA, shapeB, presetBox;
+    juce::ComboBox shapeA, shapeB, presetBox, lfo2Target;
     juce::TextButton syncButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> syncAttachment;
     std::vector<juce::RangedAudioParameter*> heldGestures;   // open while a macro is dragged
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAAttachment, shapeBAttachment;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAAttachment, shapeBAttachment, lfo2Attachment;
     juce::TextButton generateButton, typeButton, saveButton, previousButton, nextButton;
     std::array<juce::TextButton, 4> tabs;
     std::array<juce::TextButton, 3> filterButtons;
@@ -90,6 +109,10 @@ private:
     int generateType = 0;   // last choice in the type menu
     float uiScale = 0.8f;   // window size relative to the 1100 x 700 layout
     float lfoPhase = 0.0f;
+    // Waveform animation
+    std::array<float, 160> shownLine {};
+    float idlePhase = 0.0f, glow = 0.0f;
+    int tick = 0;
 
     void timerCallback() override;
     void drawWaveform(juce::Graphics&);
@@ -100,8 +123,17 @@ private:
     void selectPreset();
     void savePreset();
     void chooseSample();
+    void useSample(const juce::File&);
     void loadPreset(int presetIndex);
+    void shapePreset(int presetIndex);   // what sets each factory sound apart
     void setParameter(const char* parameterID, float value);
+    // While batching, setParameter only collects values. commitBatch() then
+    // writes each changed, unlocked parameter once.
+    void commitBatch();
+    float valueAfterBatch(const char* parameterID) const;
+    void updateLockMarks();
+    bool batching = false;
+    std::vector<std::pair<juce::RangedAudioParameter*, float>> pending;   // normalised values
     void endGestures();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LOLAudioProcessorEditor)

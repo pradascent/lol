@@ -123,6 +123,7 @@ public:
             for (auto* value : { &smoothResonance, &smoothDrive, &smoothFold, &smoothMix, &smoothUnison })
                 value->reset(sampleRate, 0.02);
             smoothCutoff.reset(sampleRate, 0.02);
+            smoothLfo2.reset(sampleRate, 0.02);
         }
 
         lastSample = {};
@@ -139,6 +140,8 @@ public:
         phaseLeft = juce::Random::getSystemRandom().nextDouble();
         phaseRight = juce::Random::getSystemRandom().nextDouble();
         lfoPhase = 0.0;
+        lfo2Phase = 0.0;
+        smoothLfo2.setCurrentAndTargetValue(load("LFO2_DEPTH"));
         phaseLeft2 = juce::Random::getSystemRandom().nextDouble();
         phaseRight2 = juce::Random::getSystemRandom().nextDouble();
         sample = owner.currentSample();
@@ -253,6 +256,10 @@ public:
         smoothMix.setTargetValue(load("OSC_MIX"));
         smoothUnison.setTargetValue(unison);
 
+        smoothLfo2.setTargetValue(load("LFO2_DEPTH"));
+        const int lfo2Target = (int)load("LFO2_TARGET");   // pitch, volume, fold, mix
+        const double lfo2Increment = owner.effectiveLfo2Rate.load(std::memory_order_relaxed) / sampleRate;
+
         const double spread = std::pow(2.0, (unison * 18.0) / 1200.0);
         const double incrementLeft = incrementA / spread;
         const double incrementRight = incrementA * spread;
@@ -298,8 +305,17 @@ public:
             const float cutoff = smoothCutoff.getNextValue();
             const float resonance = smoothResonance.getNextValue();
             const float drive = smoothDrive.getNextValue();
-            const float fold = smoothFold.getNextValue();
-            const float oscMix = smoothMix.getNextValue();
+            float fold = smoothFold.getNextValue();
+            float oscMix = smoothMix.getNextValue();
+            const float lfo2Depth = smoothLfo2.getNextValue();
+            const float lfo2 = (float)std::sin(twoPi * lfo2Phase);
+            float tremolo = 1.0f;
+            if (lfo2Target == 1)
+                tremolo = 1.0f - lfo2Depth * (0.5f - 0.5f * lfo2);
+            else if (lfo2Target == 2)
+                fold = juce::jlimit(0.0f, 1.0f, fold + lfo2Depth * (0.5f + 0.5f * lfo2));
+            else if (lfo2Target == 3)
+                oscMix = juce::jlimit(0.0f, 1.0f, oscMix + 0.5f * lfo2Depth * lfo2);
             const float width = smoothUnison.getNextValue();
             const float driveGain = 1.0f + drive * 5.0f;
 
@@ -316,6 +332,8 @@ public:
                 a3 = g * a2;
 
                 pitch = std::pow(2.0, 3.0 * pitchAmount * pitchEnv);
+                if (lfo2Target == 0)
+                    pitch *= std::pow(2.0, 2.0 * lfo2Depth * lfo2 / 12.0);   // up to 2 semitones
                 levelA = WaveBank::levelFor(incrementA * pitch);
                 levelB = WaveBank::levelFor(incrementB * pitch);
                 levelC = WaveBank::levelFor(incrementC * pitch);
@@ -393,7 +411,7 @@ public:
                                      : v2;
                 const float shaped = filtered + juce::jmin(1.0f, fold * 100.0f)
                                                 * (std::sin(filtered * (1.0f + fold * 6.0f)) - filtered);
-                lastSample[ch] = shaped * env * amplitude * outputGain;
+                lastSample[ch] = shaped * env * amplitude * outputGain * tremolo;
             }
 
             if (right != nullptr)
@@ -408,6 +426,8 @@ public:
             pitchEnv *= pitchEnvDecay;
             lfoPhase += lfoIncrement;
             lfoPhase -= std::floor(lfoPhase);
+            lfo2Phase += lfo2Increment;
+            lfo2Phase -= std::floor(lfo2Phase);
             phaseLeft += incrementLeft * pitch;
             phaseRight += incrementRight * pitch;
             phaseLeft2 += incrementA / narrow * pitch;
@@ -451,7 +471,8 @@ private:
     double samplePosition = 0.0, noteRatio = 1.0;
     double phaseLeft2 = 0.0, phaseRight2 = 0.0;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> smoothCutoff { 1800.0f };
-    juce::SmoothedValue<float> smoothResonance, smoothDrive, smoothFold, smoothMix, smoothUnison;
+    juce::SmoothedValue<float> smoothResonance, smoothDrive, smoothFold, smoothMix, smoothUnison, smoothLfo2;
+    double lfo2Phase = 0.0;
     juce::ADSR envelope;
     double frequency = 110.0;
     double bend = 1.0;
@@ -545,6 +566,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout LOLAudioProcessor::createPar
     layout.push_back(std::make_unique<juce::AudioParameterBool>("SMP_REVERSE", "Sample Reverse", false));
     layout.push_back(std::make_unique<juce::AudioParameterBool>("SMP_LOOP", "Sample Loop", false));
 
+    layout.push_back(std::make_unique<Choice>("LFO2_TARGET", "LFO 2 Target",
+        juce::StringArray{ "Pitch", "Volume", "Fold", "OSC Mix" }, 0));
+    layout.push_back(std::make_unique<Float>("LFO2_DEPTH", "LFO 2 Depth", 0.0f, 1.0f, 0.0f));
+    layout.push_back(std::make_unique<Float>("LFO2_RATE", "LFO 2 Rate", 0.1f, 12.0f, 5.0f));
+
     return { layout.begin(), layout.end() };
 }
 
@@ -611,19 +637,22 @@ void LOLAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
                     bpm = *hostBpm;
 
     const bool sync = parameters.getRawParameterValue("SYNC")->load() > 0.5f;
-    float lfoRate = parameters.getRawParameterValue("LFO_RATE")->load();
-    if (sync)
+    auto synced = [sync, bpm](float rate)
     {
+        if (!sync)
+            return rate;
+
         // Cycles per beat: from one per two bars up to 1/32 notes.
         const double divisions[] = { 0.125, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0 };
         const double beatsPerSecond = bpm / 60.0;
         double best = divisions[0] * beatsPerSecond;
         for (double division : divisions)
-            if (std::abs(std::log(division * beatsPerSecond / lfoRate)) < std::abs(std::log(best / lfoRate)))
+            if (std::abs(std::log(division * beatsPerSecond / rate)) < std::abs(std::log(best / rate)))
                 best = division * beatsPerSecond;
-        lfoRate = (float)best;
-    }
-    effectiveLfoRate.store(lfoRate, std::memory_order_relaxed);
+        return (float)best;
+    };
+    effectiveLfoRate.store(synced(parameters.getRawParameterValue("LFO_RATE")->load()), std::memory_order_relaxed);
+    effectiveLfo2Rate.store(synced(parameters.getRawParameterValue("LFO2_RATE")->load()), std::memory_order_relaxed);
 
     renderSynth(buffer, midi);
 
@@ -740,18 +769,28 @@ void LOLAudioProcessor::renderSynth(juce::AudioBuffer<float>& buffer, juce::Midi
     }
 }
 
-void LOLAudioProcessor::randomize()
+bool LOLAudioProcessor::isLocked(const juce::String& id) const
+{
+    return parameters.state.getProperty("locked", "").toString().contains(";" + id + ";");
+}
+
+void LOLAudioProcessor::setLocked(const juce::String& id, bool shouldBeLocked)
+{
+    if (isLocked(id) == shouldBeLocked)
+        return;
+
+    auto list = parameters.state.getProperty("locked", "").toString();
+    if (shouldBeLocked)
+        list << ";" << id << ";";
+    else
+        list = list.replace(";" + id + ";", "");
+
+    parameters.state.setProperty("locked", list, nullptr);
+}
+
+void LOLAudioProcessor::randomize(const std::function<void(const char*, float)>& setFloat)
 {
     auto& random = juce::Random::getSystemRandom();
-    auto setFloat = [this](const char* id, float value)
-    {
-        if (auto* parameter = parameters.getParameter(id))
-        {
-            parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
-            parameter->endChangeGesture();
-        }
-    };
     auto range = [&random](float low, float high)
     {
         return low + random.nextFloat() * (high - low);
@@ -759,12 +798,7 @@ void LOLAudioProcessor::randomize()
 
     // Musical randomization: avoid extreme FM, detune and distortion by default.
     for (auto id : { "SHAPE_A", "SHAPE_B" })
-        if (auto* parameter = parameters.getParameter(id))
-        {
-            parameter->beginChangeGesture();
-            parameter->setValueNotifyingHost((float)random.nextInt(5) / 4.0f);
-            parameter->endChangeGesture();
-        }
+        setFloat(id, (float)random.nextInt(5));
 
     setFloat("OSC_MIX", range(0.05f, 0.65f));
     setFloat("FM", range(0.0f, 0.18f));
@@ -787,6 +821,7 @@ void LOLAudioProcessor::randomize()
     setFloat("FENV", pluck ? range(0.3f, 0.8f) : 0.0f);
     setFloat("LFO", wobble ? range(0.25f, 0.7f) : 0.0f);
     setFloat("LFO_RATE", range(0.3f, 7.0f));
+    setFloat("LFO2_DEPTH", 0.0f);
 
     const bool bell = random.nextInt(4) == 0;
     setFloat("FM_DEEP", bell ? range(0.25f, 0.8f) : 0.0f);
@@ -804,8 +839,11 @@ void LOLAudioProcessor::randomize()
 void LOLAudioProcessor::mutate()
 {
     auto& random = juce::Random::getSystemRandom();
-    auto change = [](juce::RangedAudioParameter& parameter, float value)
+    auto change = [this](juce::RangedAudioParameter& parameter, float value)
     {
+        if (isLocked(parameter.getParameterID()))
+            return;
+
         parameter.beginChangeGesture();
         parameter.setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, value));
         parameter.endChangeGesture();
@@ -813,7 +851,7 @@ void LOLAudioProcessor::mutate()
 
     for (auto id : { "OSC_MIX", "FM", "SUB", "DRIVE", "CUTOFF", "RESONANCE", "MOVEMENT", "ATTACK",
                      "DECAY", "SUSTAIN", "RELEASE", "OSC_C", "REVERB", "UNISON", "FENV", "LFO",
-                     "LFO_RATE", "FM_DEEP", "NOISE", "CHORUS", "DELAY", "FOLD", "SMP_START" })
+                     "LFO_RATE", "LFO2_DEPTH", "LFO2_RATE", "FM_DEEP", "NOISE", "CHORUS", "DELAY", "FOLD", "SMP_START" })
         if (auto* parameter = parameters.getParameter(id))
             if (random.nextBool() && (juce::String(id) != "SMP_START" || hasSample()))
                 change(*parameter, parameter->getValue() + (random.nextFloat() - 0.5f) * 0.24f);
