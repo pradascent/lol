@@ -51,6 +51,7 @@ public:
     void paint(juce::Graphics&) override;
     void resized() override;
     void generate(int type);   // 0 = fully random
+    void mouseUp(const juce::MouseEvent&) override;
 
 private:
     struct Knob
@@ -70,14 +71,24 @@ private:
     LOLGraph timbreGraph, filterGraph, envelopeGraph;
 
     juce::ComboBox shapeA, shapeB, presetBox;
+    juce::TextButton syncButton;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> syncAttachment;
+    std::vector<juce::RangedAudioParameter*> heldGestures;   // open while a macro is dragged
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAAttachment, shapeBAttachment;
-    juce::TextButton generateButton, saveButton, previousButton, nextButton;
-    std::array<juce::TextButton, 3> tabs, filterButtons;
+    juce::TextButton generateButton, typeButton, saveButton, previousButton, nextButton;
+    std::array<juce::TextButton, 4> tabs;
+    std::array<juce::TextButton, 3> filterButtons;
+    juce::TextButton mutateButton, loadButton, reverseButton, loopButton;
+    juce::Label sampleName;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> reverseAttachment, loopAttachment;
+    std::unique_ptr<juce::FileChooser> chooser;
     std::unique_ptr<juce::AlertWindow> saveWindow;
 
     juce::Array<juce::File> userPresets;
     std::deque<std::array<float, 160>> history;
     int page = 0, shownPresetId = -1;
+    int generateType = 0;   // last choice in the type menu
+    float uiScale = 0.8f;   // window size relative to the 1100 x 700 layout
     float lfoPhase = 0.0f;
 
     void timerCallback() override;
@@ -88,8 +99,10 @@ private:
     void refreshPresets();
     void selectPreset();
     void savePreset();
+    void chooseSample();
     void loadPreset(int presetIndex);
     void setParameter(const char* parameterID, float value);
+    void endGestures();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LOLAudioProcessorEditor)
 };

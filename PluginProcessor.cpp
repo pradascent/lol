@@ -5,11 +5,11 @@
 
 namespace
 {
-constexpr int tableSize = 2048;
+constexpr int tableSize = 4096;
 constexpr double twoPi = juce::MathConstants<double>::twoPi;
 
 // Band-limited tables: one set per harmonic limit, so that high notes do not alias.
-constexpr std::array<int, 11> harmonicLimits { 48, 32, 24, 16, 12, 8, 6, 4, 3, 2, 1 };
+constexpr std::array<int, 17> harmonicLimits { 1024, 512, 256, 128, 96, 64, 48, 32, 24, 16, 12, 8, 6, 4, 3, 2, 1 };
 
 struct WaveBank
 {
@@ -101,8 +101,8 @@ public:
 class LOLVoice final : public juce::SynthesiserVoice
 {
 public:
-    explicit LOLVoice(juce::AudioProcessorValueTreeState& parametersIn)
-        : parameters(parametersIn)
+    LOLVoice(LOLAudioProcessor& ownerIn)
+        : owner(ownerIn), parameters(ownerIn.parameters), effectiveLfoRate(ownerIn.effectiveLfoRate)
     {
     }
 
@@ -120,6 +120,9 @@ public:
         {
             envelope.setSampleRate(sampleRate);
             declickDecay = (float)std::exp(-1.0 / (0.003 * sampleRate));
+            for (auto* value : { &smoothResonance, &smoothDrive, &smoothFold, &smoothMix, &smoothUnison })
+                value->reset(sampleRate, 0.02);
+            smoothCutoff.reset(sampleRate, 0.02);
         }
 
         lastSample = {};
@@ -136,10 +139,23 @@ public:
         phaseLeft = juce::Random::getSystemRandom().nextDouble();
         phaseRight = juce::Random::getSystemRandom().nextDouble();
         lfoPhase = 0.0;
+        phaseLeft2 = juce::Random::getSystemRandom().nextDouble();
+        phaseRight2 = juce::Random::getSystemRandom().nextDouble();
+        sample = owner.currentSample();
+        noteRatio = std::pow(2.0, (midiNote - 60) / 12.0);   // files play as recorded on C4
+        samplePosition = sample == nullptr ? 0.0
+            : (double)load("SMP_START") * (double)(sample->audio.getNumSamples() - 1);
         filterEnv = 1.0f;
         pitchEnv = 1.0f;
         phaseFm = 0.0;
         filterIC1 = {}; filterIC2 = {};
+        // A new note starts at the current knob positions, without a glide.
+        smoothCutoff.setCurrentAndTargetValue(load("CUTOFF"));
+        smoothResonance.setCurrentAndTargetValue(load("RESONANCE"));
+        smoothDrive.setCurrentAndTargetValue(load("DRIVE"));
+        smoothFold.setCurrentAndTargetValue(load("FOLD"));
+        smoothMix.setCurrentAndTargetValue(load("OSC_MIX"));
+        smoothUnison.setCurrentAndTargetValue(load("UNISON"));
         updateEnvelope();
         envelope.noteOn();
         releasing = false;
@@ -202,12 +218,8 @@ public:
         const int shapeA = (int)parameters.getRawParameterValue("SHAPE_A")->load();
         const int shapeB = (int)parameters.getRawParameterValue("SHAPE_B")->load();
 
-        const float oscMix = parameters.getRawParameterValue("OSC_MIX")->load();
         const float fmAmount = parameters.getRawParameterValue("FM")->load();
         const float subLevel = parameters.getRawParameterValue("SUB")->load();
-        const float drive = parameters.getRawParameterValue("DRIVE")->load();
-        const float cutoff = parameters.getRawParameterValue("CUTOFF")->load();
-        const float resonance = parameters.getRawParameterValue("RESONANCE")->load();
         const float movement = parameters.getRawParameterValue("MOVEMENT")->load();
         const float oscCLevel = parameters.getRawParameterValue("OSC_C")->load();
         const float oscCDetune = parameters.getRawParameterValue("DETUNE")->load();
@@ -232,20 +244,33 @@ public:
         const float unison = parameters.getRawParameterValue("UNISON")->load();
         const float filterEnvAmount = parameters.getRawParameterValue("FENV")->load();
         const float lfoDepth = parameters.getRawParameterValue("LFO")->load();
-        const float lfoRate = parameters.getRawParameterValue("LFO_RATE")->load();
+        const float lfoRate = effectiveLfoRate.load(std::memory_order_relaxed);
+
+        smoothCutoff.setTargetValue(load("CUTOFF"));
+        smoothResonance.setTargetValue(load("RESONANCE"));
+        smoothDrive.setTargetValue(load("DRIVE"));
+        smoothFold.setTargetValue(load("FOLD"));
+        smoothMix.setTargetValue(load("OSC_MIX"));
+        smoothUnison.setTargetValue(unison);
 
         const double spread = std::pow(2.0, (unison * 18.0) / 1200.0);
         const double incrementLeft = incrementA / spread;
         const double incrementRight = incrementA * spread;
         auto levelRight = WaveBank::levelFor(incrementRight);
         const double lfoIncrement = lfoRate / sampleRate;
+        const double narrow = std::sqrt(spread);
+
+        const float sampleLevel = load("SMP_LEVEL");
+        const float synthLevel = load("SYNTH_LEVEL");
+        const bool reversed = load("SMP_REVERSE") > 0.5f, looped = load("SMP_LOOP") > 0.5f;
+        const double sampleStep = sample == nullptr ? 0.0
+            : noteRatio * bend * std::pow(2.0, load("SMP_PITCH") / 12.0) * sample->sampleRate / sampleRate;
         const float filterEnvDecay = (float)std::exp(-4.0 /
             (parameters.getRawParameterValue("DECAY")->load() * sampleRate));
 
         // TPT state-variable low-pass. Coefficients are refreshed every few
         // samples so the envelope and LFO can move the cutoff.
-        const float k = 2.0f - 1.8f * juce::jlimit(0.0f, 0.95f, resonance);
-        float a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+        float k = 2.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
 
         const float fmDeep = parameters.getRawParameterValue("FM_DEEP")->load();
         const double fmRatio = parameters.getRawParameterValue("FM_RATIO")->load();
@@ -257,8 +282,6 @@ public:
         const float pitchEnvDecay = (float)std::exp(-1.0 / (0.035 * sampleRate));
         double pitch = 1.0;
 
-        const float fold = parameters.getRawParameterValue("FOLD")->load();
-        const float driveGain = 1.0f + drive * 5.0f;
         const float outputGain = 0.19f;
 
         for (int i = 0; i < numSamples; ++i)
@@ -272,12 +295,21 @@ public:
                 break;
             }
 
+            const float cutoff = smoothCutoff.getNextValue();
+            const float resonance = smoothResonance.getNextValue();
+            const float drive = smoothDrive.getNextValue();
+            const float fold = smoothFold.getNextValue();
+            const float oscMix = smoothMix.getNextValue();
+            const float width = smoothUnison.getNextValue();
+            const float driveGain = 1.0f + drive * 5.0f;
+
             if (i % 16 == 0)
             {
                 const float octaves = 5.0f * filterEnvAmount * filterEnv
                                     + 2.0f * lfoDepth * (float)std::sin(twoPi * lfoPhase);
                 const float safeCutoff = juce::jlimit(30.0f, (float)(sampleRate * 0.42),
                                                       cutoff * std::pow(2.0f, octaves));
+                k = 2.0f - 1.8f * juce::jlimit(0.0f, 0.95f, resonance);
                 const float g = std::tan(juce::MathConstants<float>::pi * safeCutoff / (float)sampleRate);
                 a1 = 1.0f / (1.0f + g * (g + k));
                 a2 = g * a1;
@@ -304,17 +336,52 @@ public:
             main = main * (1.0f - oscCLevel * 0.30f) + oscC * oscCLevel * 0.30f;
 
             // Sub stays tucked under the note instead of swallowing the melody.
-            const float noise = (noiseSource.nextFloat() * 2.0f - 1.0f) * noiseLevel * 0.6f;
-            const float centre = main * 0.88f * (1.0f - 0.35f * unison) + sub * subLevel * 0.22f + noise;
+            const float noise = (noiseSource.nextFloat() * 2.0f - 1.0f) * noiseLevel * 0.6f * juce::MathConstants<float>::sqrt2;
+            const float centre = main * 0.88f * (1.0f - 0.35f * width) + sub * subLevel * 0.22f + noise;
+            // Four detuned copies, two per side.
             std::array<float, 2> samples {
-                centre + waveBank.read(shapeA, levelRight, phaseLeft + phaseMod) * 0.55f * unison,
-                centre + waveBank.read(shapeA, levelRight, phaseRight + phaseMod) * 0.55f * unison };
+                centre + (waveBank.read(shapeA, levelRight, phaseLeft + phaseMod)
+                        + waveBank.read(shapeA, levelRight, phaseRight2 + phaseMod)) * 0.40f * width,
+                centre + (waveBank.read(shapeA, levelRight, phaseRight + phaseMod)
+                        + waveBank.read(shapeA, levelRight, phaseLeft2 + phaseMod)) * 0.40f * width };
+
+            samples[0] *= synthLevel;
+            samples[1] *= synthLevel;
+
+            if (sample != nullptr && sampleLevel > 0.0f)
+            {
+                const int length = sample->audio.getNumSamples();
+                if (looped || samplePosition < (double)length)
+                {
+                    const double wrapped = std::fmod(samplePosition, (double)length);
+                    const double readAt = reversed ? (double)(length - 1) - wrapped : wrapped;
+                    const int first = juce::jlimit(0, length - 1, (int)readAt);
+                    const float fraction = (float)juce::jlimit(0.0, 1.0, readAt - first);
+
+                    for (int ch = 0; ch < 2; ++ch)
+                    {
+                        const auto* data = sample->audio.getReadPointer(
+                            juce::jmin(ch, sample->audio.getNumChannels() - 1));
+                        // Four-point cubic interpolation.
+                        const float y0 = data[juce::jmax(0, first - 1)], y1 = data[first],
+                                    y2 = data[juce::jmin(length - 1, first + 1)],
+                                    y3 = data[juce::jmin(length - 1, first + 2)];
+                        const float value = y1 + 0.5f * fraction * (y2 - y0
+                            + fraction * (2.0f * y0 - 5.0f * y1 + 4.0f * y2 - y3
+                            + fraction * (3.0f * (y1 - y2) + y3 - y0)));
+                        samples[(size_t)ch] += value * sampleLevel;
+                    }
+                    samplePosition += sampleStep * pitch;
+                }
+            }
 
             for (size_t ch = 0; ch < 2; ++ch)
             {
                 float sample = samples[ch];
-                if (drive > 0.001f)
-                    sample = std::tanh(sample * driveGain) / std::tanh(driveGain);
+                // Faded in over the first 1%, so there is no level jump at zero.
+                if (drive > 0.0f)
+                    sample += juce::jmin(1.0f, drive * 100.0f)
+                            * (std::tanh(sample * driveGain) / std::tanh(driveGain) - sample);
 
                 const float v3 = sample - filterIC2[ch];
                 const float v1 = a1 * filterIC1[ch] + a2 * v3;
@@ -324,7 +391,8 @@ public:
                 const float filtered = filterType == 1 ? v1
                                      : filterType == 2 ? sample - k * v1 - v2
                                      : v2;
-                const float shaped = fold > 0.001f ? std::sin(filtered * (1.0f + fold * 6.0f)) : filtered;
+                const float shaped = filtered + juce::jmin(1.0f, fold * 100.0f)
+                                                * (std::sin(filtered * (1.0f + fold * 6.0f)) - filtered);
                 lastSample[ch] = shaped * env * amplitude * outputGain;
             }
 
@@ -342,6 +410,10 @@ public:
             lfoPhase -= std::floor(lfoPhase);
             phaseLeft += incrementLeft * pitch;
             phaseRight += incrementRight * pitch;
+            phaseLeft2 += incrementA / narrow * pitch;
+            phaseRight2 += incrementA * narrow * pitch;
+            phaseLeft2 -= std::floor(phaseLeft2);
+            phaseRight2 -= std::floor(phaseRight2);
             phaseLeft -= std::floor(phaseLeft);
             phaseRight -= std::floor(phaseRight);
 
@@ -360,6 +432,8 @@ public:
     }
 
 private:
+    float load(const char* id) const { return parameters.getRawParameterValue(id)->load(); }
+
     void updateEnvelope()
     {
         envelope.setParameters({
@@ -370,7 +444,14 @@ private:
         });
     }
 
+    LOLAudioProcessor& owner;
     juce::AudioProcessorValueTreeState& parameters;
+    std::atomic<float>& effectiveLfoRate;
+    std::shared_ptr<const LOLSample> sample;
+    double samplePosition = 0.0, noteRatio = 1.0;
+    double phaseLeft2 = 0.0, phaseRight2 = 0.0;
+    juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> smoothCutoff { 1800.0f };
+    juce::SmoothedValue<float> smoothResonance, smoothDrive, smoothFold, smoothMix, smoothUnison;
     juce::ADSR envelope;
     double frequency = 110.0;
     double bend = 1.0;
@@ -392,7 +473,7 @@ LOLAudioProcessor::LOLAudioProcessor()
       parameters(*this, nullptr, "PARAMETERS", createParameterLayout())
 {
     for (int voice = 0; voice < 16; ++voice)
-        synth.addVoice(new LOLVoice(parameters));
+        synth.addVoice(new LOLVoice(*this));
 
     synth.addSound(new LOLSound());
 
@@ -454,12 +535,30 @@ juce::AudioProcessorValueTreeState::ParameterLayout LOLAudioProcessor::createPar
     layout.push_back(std::make_unique<Float>("DELAY", "Delay", 0.0f, 1.0f, 0.2f));
     layout.push_back(std::make_unique<Float>("FOLD", "Fold", 0.0f, 1.0f, 0.0f));
 
+    layout.push_back(std::make_unique<juce::AudioParameterBool>("SYNC", "Tempo Sync", false));
+
+    layout.push_back(std::make_unique<Float>("SYNTH_LEVEL", "Synth Level", 0.0f, 1.0f, 1.0f));
+    layout.push_back(std::make_unique<Float>("SMP_LEVEL", "Sample Level", 0.0f, 1.0f, 0.0f));
+    layout.push_back(std::make_unique<Float>("SMP_START", "Sample Start", 0.0f, 0.95f, 0.0f));
+    layout.push_back(std::make_unique<Float>("SMP_PITCH", "Sample Pitch",
+        juce::NormalisableRange<float>(-24.0f, 24.0f, 1.0f), 0.0f));
+    layout.push_back(std::make_unique<juce::AudioParameterBool>("SMP_REVERSE", "Sample Reverse", false));
+    layout.push_back(std::make_unique<juce::AudioParameterBool>("SMP_LOOP", "Sample Loop", false));
+
     return { layout.begin(), layout.end() };
 }
 
 void LOLAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
-    synth.setCurrentPlaybackSampleRate(sampleRate);
+    // The voices run at twice the host rate to reduce aliasing from FM, drive and fold.
+    maxBlockSize = juce::jmax(1, samplesPerBlock);
+    oversampling = std::make_unique<juce::dsp::Oversampling<float>>(
+        (size_t)juce::jmax(1, getTotalNumOutputChannels()), 1,
+        juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
+    oversampling->initProcessing((size_t)maxBlockSize);
+    setLatencySamples(juce::roundToInt(oversampling->getLatencyInSamples()));
+    oversampledMidi.ensureSize(8192);
+    synth.setCurrentPlaybackSampleRate(sampleRate * 2.0);
 
     reverb.prepare({ sampleRate,
                      (juce::uint32)juce::jmax(1, samplesPerBlock),
@@ -474,8 +573,12 @@ void LOLAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     chorus.setMix(0.0f);
 
     for (auto& line : delayLines)
-        line.assign((size_t)juce::jmax(1.0, sampleRate * 0.375), 0.0f);
+        line.assign((size_t)juce::jmax(4.0, sampleRate * 2.0), 0.0f);
     delayPosition = 0;
+    delaySend.reset(sampleRate, 0.02);
+    delaySend.setCurrentAndTargetValue(parameters.getRawParameterValue("DELAY")->load());
+    delayTime.reset(sampleRate, 0.1);
+    delayTime.setCurrentAndTargetValue((float)(sampleRate * 0.375));
 
     reverbParams.roomSize = 0.48f;
     reverbParams.damping = 0.62f;
@@ -498,7 +601,31 @@ void LOLAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     for (int channel = getTotalNumInputChannels(); channel < getTotalNumOutputChannels(); ++channel)
         buffer.clear(channel, 0, buffer.getNumSamples());
 
-    synth.renderNextBlock(buffer, midi, 0, buffer.getNumSamples());
+    // With SYNC on, the LFO snaps to the nearest note length and the delay
+    // is a dotted eighth of the host tempo.
+    double bpm = 120.0;
+    if (auto* playHead = getPlayHead())
+        if (auto position = playHead->getPosition())
+            if (auto hostBpm = position->getBpm())
+                if (*hostBpm > 0.0)
+                    bpm = *hostBpm;
+
+    const bool sync = parameters.getRawParameterValue("SYNC")->load() > 0.5f;
+    float lfoRate = parameters.getRawParameterValue("LFO_RATE")->load();
+    if (sync)
+    {
+        // Cycles per beat: from one per two bars up to 1/32 notes.
+        const double divisions[] = { 0.125, 0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0 };
+        const double beatsPerSecond = bpm / 60.0;
+        double best = divisions[0] * beatsPerSecond;
+        for (double division : divisions)
+            if (std::abs(std::log(division * beatsPerSecond / lfoRate)) < std::abs(std::log(best / lfoRate)))
+                best = division * beatsPerSecond;
+        lfoRate = (float)best;
+    }
+    effectiveLfoRate.store(lfoRate, std::memory_order_relaxed);
+
+    renderSynth(buffer, midi);
 
     {
         chorus.setMix(0.5f * parameters.getRawParameterValue("CHORUS")->load());
@@ -508,21 +635,37 @@ void LOLAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
 
     // Ping-pong delay. The amount scales what goes in, so echoes that are
     // already sounding fade out naturally when the preset changes.
-    const float delayAmount = parameters.getRawParameterValue("DELAY")->load();
+    delaySend.setTargetValue(parameters.getRawParameterValue("DELAY")->load());
     const int channels = juce::jmin(2, buffer.getNumChannels());
+    const size_t length = delayLines[0].size();
 
-    for (int i = 0; i < buffer.getNumSamples() && !delayLines[0].empty(); ++i)
+    if (length > 0 && channels > 0)
     {
-        const std::array<float, 2> echo { delayLines[0][delayPosition], delayLines[1][delayPosition] };
-        const float input = channels > 0 ? buffer.getSample(0, i) : 0.0f;
+        const double seconds = sync ? 0.75 * 60.0 / bpm : 0.375;
+        delayTime.setTargetValue((float)juce::jlimit(1.0, (double)(length - 2), seconds * getSampleRate()));
 
-        delayLines[0][delayPosition] = input * delayAmount + echo[1] * 0.4f;
-        delayLines[1][delayPosition] = echo[0] * 0.4f;
+        for (int i = 0; i < buffer.getNumSamples(); ++i)
+        {
+            const double readAt = std::fmod((double)delayPosition + (double)length
+                                                - (double)delayTime.getNextValue(), (double)length);
+            const size_t first = (size_t)readAt, second = (first + 1) % length;
+            const float fraction = (float)(readAt - (double)first);
 
-        for (int channel = 0; channel < channels; ++channel)
-            buffer.addSample(channel, i, echo[(size_t)channel] * 0.7f);
+            std::array<float, 2> echo {};
+            for (size_t ch = 0; ch < 2; ++ch)
+                echo[ch] = delayLines[ch][first] + (delayLines[ch][second] - delayLines[ch][first]) * fraction;
 
-        delayPosition = (delayPosition + 1) % delayLines[0].size();
+            // Both sides feed the echo, so right-only chorus and unison detail is kept.
+            const float input = 0.5f * (buffer.getSample(0, i) + buffer.getSample(channels - 1, i));
+
+            delayLines[0][delayPosition] = input * delaySend.getNextValue() + echo[1] * 0.4f;
+            delayLines[1][delayPosition] = echo[0] * 0.4f;
+
+            for (int channel = 0; channel < channels; ++channel)
+                buffer.addSample(channel, i, echo[(size_t)channel] * 0.7f);
+
+            delayPosition = (delayPosition + 1) % length;
+        }
     }
 
     // Always processed: bypassing at zero mix changed the dry level by about
@@ -566,13 +709,48 @@ void LOLAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     }
 }
 
+void LOLAudioProcessor::renderSynth(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
+{
+    const int channels = juce::jmin(2, buffer.getNumChannels());
+    if (oversampling == nullptr || channels == 0)
+        return;
+
+    for (int start = 0; start < buffer.getNumSamples(); start += maxBlockSize)
+    {
+        const int size = juce::jmin(maxBlockSize, buffer.getNumSamples() - start);
+        auto block = juce::dsp::AudioBlock<float>(buffer).getSubBlock((size_t)start, (size_t)size);
+
+        // The input is silent: this only provides the double-rate buffer to render into.
+        auto high = oversampling->processSamplesUp(block);
+        high.clear();
+
+        float* pointers[2] {};
+        for (int ch = 0; ch < channels; ++ch)
+            pointers[ch] = high.getChannelPointer((size_t)ch);
+        juce::AudioBuffer<float> view(pointers, channels, (int)high.getNumSamples());
+
+        oversampledMidi.clear();
+        for (const auto metadata : midi)
+            if (metadata.samplePosition >= start && metadata.samplePosition < start + size)
+                oversampledMidi.addEvent(metadata.data, metadata.numBytes,
+                                         (metadata.samplePosition - start) * 2);
+
+        synth.renderNextBlock(view, oversampledMidi, 0, view.getNumSamples());
+        oversampling->processSamplesDown(block);
+    }
+}
+
 void LOLAudioProcessor::randomize()
 {
     auto& random = juce::Random::getSystemRandom();
     auto setFloat = [this](const char* id, float value)
     {
         if (auto* parameter = parameters.getParameter(id))
+        {
+            parameter->beginChangeGesture();
             parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
+            parameter->endChangeGesture();
+        }
     };
     auto range = [&random](float low, float high)
     {
@@ -582,7 +760,11 @@ void LOLAudioProcessor::randomize()
     // Musical randomization: avoid extreme FM, detune and distortion by default.
     for (auto id : { "SHAPE_A", "SHAPE_B" })
         if (auto* parameter = parameters.getParameter(id))
+        {
+            parameter->beginChangeGesture();
             parameter->setValueNotifyingHost((float)random.nextInt(5) / 4.0f);
+            parameter->endChangeGesture();
+        }
 
     setFloat("OSC_MIX", range(0.05f, 0.65f));
     setFloat("FM", range(0.0f, 0.18f));
@@ -619,6 +801,85 @@ void LOLAudioProcessor::randomize()
         setFloat("CUTOFF", range(300.0f, 3000.0f));
 }
 
+void LOLAudioProcessor::mutate()
+{
+    auto& random = juce::Random::getSystemRandom();
+    auto change = [](juce::RangedAudioParameter& parameter, float value)
+    {
+        parameter.beginChangeGesture();
+        parameter.setValueNotifyingHost(juce::jlimit(0.0f, 1.0f, value));
+        parameter.endChangeGesture();
+    };
+
+    for (auto id : { "OSC_MIX", "FM", "SUB", "DRIVE", "CUTOFF", "RESONANCE", "MOVEMENT", "ATTACK",
+                     "DECAY", "SUSTAIN", "RELEASE", "OSC_C", "REVERB", "UNISON", "FENV", "LFO",
+                     "LFO_RATE", "FM_DEEP", "NOISE", "CHORUS", "DELAY", "FOLD", "SMP_START" })
+        if (auto* parameter = parameters.getParameter(id))
+            if (random.nextBool() && (juce::String(id) != "SMP_START" || hasSample()))
+                change(*parameter, parameter->getValue() + (random.nextFloat() - 0.5f) * 0.24f);
+
+    if (hasSample())
+    {
+        if (random.nextInt(6) == 0)
+            if (auto* parameter = parameters.getParameter("SMP_REVERSE"))
+                change(*parameter, parameter->getValue() > 0.5f ? 0.0f : 1.0f);
+        if (random.nextInt(4) == 0)
+            if (auto* parameter = parameters.getParameter("SMP_PITCH"))
+            {
+                const float steps[] = { -12.0f, -7.0f, 0.0f, 7.0f, 12.0f };
+                change(*parameter, parameter->convertTo0to1(steps[random.nextInt(5)]));
+            }
+    }
+}
+
+std::shared_ptr<const LOLSample> LOLAudioProcessor::currentSample() const
+{
+    const juce::SpinLock::ScopedLockType lock(sampleLock);
+    return sample;
+}
+
+bool LOLAudioProcessor::loadSample(const juce::File& file)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader(formats.createReaderFor(file));
+    if (reader == nullptr || reader->lengthInSamples < 4 || reader->sampleRate <= 0.0)
+        return false;
+
+    // Up to 30 seconds is enough for an instrument and keeps memory small.
+    const int length = (int)juce::jmin(reader->lengthInSamples, (juce::int64)(reader->sampleRate * 30.0));
+    auto loaded = std::make_shared<LOLSample>();
+    loaded->sampleRate = reader->sampleRate;
+    loaded->audio.setSize(juce::jmin(2, (int)reader->numChannels), length);
+    if (!reader->read(&loaded->audio, 0, length, 0, true, true))
+        return false;
+
+    {
+        const juce::SpinLock::ScopedLockType lock(sampleLock);
+        if (sample != nullptr)
+            retiredSamples.push_back(sample);
+        sample = loaded;
+    }
+    for (size_t i = retiredSamples.size(); i-- > 0;)
+        if (retiredSamples[i].use_count() == 1)
+            retiredSamples.erase(retiredSamples.begin() + (std::ptrdiff_t)i);
+
+    parameters.state.setProperty("samplePath", file.getFullPathName(), nullptr);
+    return true;
+}
+
+void LOLAudioProcessor::restoreSample()
+{
+    const auto path = parameters.state.getProperty("samplePath", "").toString();
+    if (path.isNotEmpty() && loadSample(juce::File(path)))
+        return;
+
+    const juce::SpinLock::ScopedLockType lock(sampleLock);
+    if (sample != nullptr)
+        retiredSamples.push_back(sample);
+    sample.reset();
+}
+
 juce::AudioProcessorEditor* LOLAudioProcessor::createEditor()
 {
     return new LOLAudioProcessorEditor(*this);
@@ -635,7 +896,10 @@ void LOLAudioProcessor::setStateInformation(const void* data, int size)
 {
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, size));
     if (xml && xml->hasTagName(parameters.state.getType()))
+    {
         parameters.replaceState(juce::ValueTree::fromXml(*xml));
+        restoreSample();
+    }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

@@ -3,6 +3,14 @@
 #include <array>
 #include <atomic>
 #include <vector>
+#include <functional>
+#include <memory>
+
+struct LOLSample
+{
+    juce::AudioBuffer<float> audio;
+    double sampleRate = 44100.0;
+};
 
 class LOLAudioProcessor final : public juce::AudioProcessor
 {
@@ -34,19 +42,39 @@ public:
 
     juce::AudioProcessorValueTreeState parameters;
     void randomize();
+    void mutate();   // small random changes to the current sound
+
+    // Message thread only. An empty path or unreadable file returns false.
+    bool loadSample(const juce::File&);
+    void restoreSample();   // reloads the file named in the state
+    bool hasSample() const { return currentSample() != nullptr; }
+    std::shared_ptr<const LOLSample> currentSample() const;
 
     // Recent output samples for the waveform display (written by the audio thread).
     static constexpr int scopeSize = 2048;
     std::array<std::atomic<float>, scopeSize> scope {};
     std::atomic<int> scopePosition { 0 };
+    // LFO speed in use (follows the host tempo when SYNC is on).
+    std::atomic<float> effectiveLfoRate { 3.0f };
 
 private:
+    mutable juce::SpinLock sampleLock;
+    std::shared_ptr<const LOLSample> sample;
+    // Keeps replaced samples alive, so the audio thread never frees memory.
+    std::vector<std::shared_ptr<const LOLSample>> retiredSamples;
+
     juce::Synthesiser synth;
     juce::dsp::Reverb reverb;
     juce::dsp::Reverb::Parameters reverbParams;
     juce::dsp::Chorus<float> chorus;
     std::array<std::vector<float>, 2> delayLines;
     size_t delayPosition = 0;
+    juce::SmoothedValue<float> delaySend, delayTime;
+    std::unique_ptr<juce::dsp::Oversampling<float>> oversampling;
+    juce::MidiBuffer oversampledMidi;
+    int maxBlockSize = 0;
+
+    void renderSynth(juce::AudioBuffer<float>&, juce::MidiBuffer&);
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
