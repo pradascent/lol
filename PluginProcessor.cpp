@@ -1134,44 +1134,86 @@ void LOLAudioProcessor::randomize(const std::function<void(const char*, float)>&
         return low + random.nextFloat() * (high - low);
     };
 
-    // Musical randomization: avoid extreme FM, detune and distortion by default.
-    for (auto id : { "SHAPE_A", "SHAPE_B" })
-        setFloat(id, (float)random.nextInt(5));
-
-    setFloat("OSC_MIX", range(0.05f, 0.65f));
-    setFloat("FM", range(0.0f, 0.18f));
-    setFloat("SUB", range(0.0f, 0.28f));
-    setFloat("DRIVE", range(0.0f, 0.12f));
-    setFloat("CUTOFF", range(5000.0f, 17000.0f));
+    // Choose a coherent sound family before varying individual controls.
+    // Values are in parameter units, not normalized. The editor may then
+    // apply a more specific recipe for the selected category.
+    const int family = random.nextInt(6);
+    const int shapesA[] = { 1, 2, 0, 3, 1, 0 };
+    const int shapesB[] = { 2, 1, 3, 0, 4, 4 };
+    setFloat("SHAPE_A", (float)shapesA[family]);
+    setFloat("SHAPE_B", (float)shapesB[family]);
+    setFloat("OSC_MIX", range(0.08f, 0.65f));
+    setFloat("FM", range(0.0f, 0.12f));
+    setFloat("SUB", range(0.04f, 0.35f));
+    setFloat("DRIVE", range(0.0f, 0.18f));
+    setFloat("CUTOFF", range(3500.0f, 15000.0f));
     setFloat("RESONANCE", range(0.02f, 0.22f));
-    setFloat("MOVEMENT", range(0.0f, 0.35f));
-    setFloat("ATTACK", range(0.003f, 0.12f));
+    setFloat("MOVEMENT", range(0.0f, 0.3f));
+    setFloat("ATTACK", range(0.003f, 0.08f));
     setFloat("DECAY", range(0.18f, 1.1f));
     setFloat("SUSTAIN", range(0.35f, 0.9f));
     setFloat("RELEASE", range(0.12f, 0.9f));
-    setFloat("OSC_C", range(0.0f, 0.25f));
-    setFloat("DETUNE", range(-8.0f, 8.0f));
+    setFloat("OSC_C", 0.0f);
+    setFloat("DETUNE", 0.0f);
     setFloat("REVERB", range(0.05f, 0.22f));
-
-    // Each of these is used only some of the time, so results differ in character.
-    const bool wide = random.nextBool(), pluck = random.nextBool(), wobble = random.nextInt(4) == 0;
-    setFloat("UNISON", wide ? range(0.4f, 1.0f) : 0.0f);
-    setFloat("FENV", pluck ? range(0.3f, 0.8f) : 0.0f);
-    setFloat("LFO", wobble ? range(0.25f, 0.7f) : 0.0f);
+    setFloat("UNISON", 0.0f);
+    setFloat("FENV", 0.0f);
+    setFloat("LFO", 0.0f);
     setFloat("LFO_RATE", range(0.3f, 7.0f));
     setFloat("LFO2_DEPTH", 0.0f);
+    setFloat("FM_DEEP", 0.0f);
+    setFloat("FM_RATIO", 1.0f);
+    setFloat("NOISE", 0.0f);
+    setFloat("PITCH_ENV", 0.0f);
+    setFloat("FILTER_TYPE", 0.0f);
+    setFloat("CHORUS", 0.0f);
+    setFloat("DELAY", 0.0f);
+    setFloat("FOLD", 0.0f);
 
-    const bool bell = random.nextInt(4) == 0;
-    setFloat("FM_DEEP", bell ? range(0.25f, 0.8f) : 0.0f);
-    setFloat("FM_RATIO", (float)(1 + random.nextInt(7)) * (random.nextInt(3) == 0 ? 0.5f : 1.0f));
-    setFloat("NOISE", random.nextInt(6) == 0 ? range(0.05f, 0.35f) : 0.0f);
-    setFloat("PITCH_ENV", random.nextInt(6) == 0 ? range(0.1f, 0.6f) : 0.0f);
-    setFloat("FILTER_TYPE", random.nextInt(5) == 0 ? (float)(1 + random.nextInt(2)) : 0.0f);
-    setFloat("CHORUS", random.nextInt(3) == 0 ? range(0.3f, 1.0f) : 0.0f);
-    setFloat("DELAY", random.nextInt(3) == 0 ? range(0.15f, 0.6f) : 0.0f);
-    setFloat("FOLD", random.nextInt(3) == 0 ? range(0.2f, 0.7f) : 0.0f);
-    if (pluck)
-        setFloat("CUTOFF", range(300.0f, 3000.0f));
+    switch (family)
+    {
+        case 0: // Wide analog
+            setFloat("UNISON", range(0.45f, 0.95f));
+            setFloat("CHORUS", range(0.2f, 0.65f));
+            setFloat("OSC_C", range(0.1f, 0.35f));
+            setFloat("DETUNE", 12.0f);
+            break;
+        case 1: // Hollow resonant
+            setFloat("FILTER_TYPE", 1.0f);
+            setFloat("CUTOFF", range(700.0f, 3200.0f));
+            setFloat("RESONANCE", range(0.35f, 0.7f));
+            setFloat("LFO", range(0.15f, 0.55f));
+            break;
+        case 2: // Metallic FM
+            setFloat("FM_DEEP", range(0.25f, 0.75f));
+            setFloat("FM_RATIO", random.nextBool() ? 3.5f : 7.0f);
+            setFloat("SUSTAIN", range(0.0f, 0.25f));
+            setFloat("DECAY", range(0.5f, 2.2f));
+            setFloat("RELEASE", range(0.3f, 1.4f));
+            setFloat("DELAY", range(0.1f, 0.4f));
+            break;
+        case 3: // Soft pluck
+            setFloat("CUTOFF", range(400.0f, 2200.0f));
+            setFloat("FENV", range(0.45f, 0.85f));
+            setFloat("SUSTAIN", range(0.0f, 0.12f));
+            setFloat("DECAY", range(0.15f, 0.55f));
+            setFloat("PITCH_ENV", range(0.0f, 0.2f));
+            break;
+        case 4: // Driven movement
+            setFloat("FOLD", range(0.2f, 0.6f));
+            setFloat("DRIVE", range(0.15f, 0.4f));
+            setFloat("LFO", range(0.3f, 0.8f));
+            setFloat("RESONANCE", range(0.2f, 0.5f));
+            break;
+        case 5: // Airy sustained
+            setFloat("NOISE", range(0.03f, 0.15f));
+            setFloat("ATTACK", range(0.3f, 1.2f));
+            setFloat("RELEASE", range(1.0f, 3.0f));
+            setFloat("SUSTAIN", range(0.65f, 0.95f));
+            setFloat("CHORUS", range(0.3f, 0.8f));
+            setFloat("REVERB", range(0.25f, 0.55f));
+            break;
+    }
 }
 
 void LOLAudioProcessor::mutate(int strength)

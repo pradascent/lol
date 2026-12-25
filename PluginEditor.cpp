@@ -4,8 +4,8 @@ namespace
 {
 // Dark theme: "ink" is the text colour, "card" the dark surface.
 const juce::Colour page_(0xff0e0e16), card(0xff1a1a26), ink(0xfff1f2f8), muted(0xff9a9db0),
-                   soft(0xff262636), track(0xff2e2e40), blue(0xff4757ff), violet(0xff9a4ff5),
-                   pink(0xfff24fa8);
+                   soft(0xff262636), track(0xff2e2e40), blue(0xff35aaff), violet(0xffa45cff),
+                   pink(0xfff52aa8);
 
 enum Unit { percent, hertz, seconds, cents, rate, ratio, semitones };
 
@@ -76,6 +76,15 @@ void LOLLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int width
     const float radius = juce::jmin(area.getWidth(), area.getHeight()) * 0.5f - 6.0f;
     const juce::PathStrokeType stroke(10.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
 
+    // A real dial face and indicator, rather than a floating ring.
+    const float faceRadius = juce::jmax(1.0f, radius - 7.0f);
+    const auto face = juce::Rectangle<float>(faceRadius * 2.0f, faceRadius * 2.0f).withCentre(centre);
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff30334f), face.getTopLeft(),
+                                          juce::Colour(0xff0a0c1a), face.getBottomRight(), false));
+    g.fillEllipse(face);
+    g.setColour(juce::Colour(0xff565477));
+    g.drawEllipse(face, 1.0f);
+
     juce::Path full, filled;
     full.addCentredArc(centre.x, centre.y, radius, radius, 0.0f, startAngle, endAngle, true);
     g.setColour(track);
@@ -91,10 +100,19 @@ void LOLLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int width
             g.strokePath(filled, juce::PathStrokeType(18.0f, juce::PathStrokeType::curved,
                                                       juce::PathStrokeType::rounded));
         }
-        g.setColour(violet);
+        g.setGradientFill(brand(centre.x - radius, centre.x + radius));
         g.strokePath(filled, stroke);
     }
 
+    const float angle = startAngle + position * (endAngle - startAngle);
+    juce::Path pointer;
+    pointer.startNewSubPath(centre.x + std::sin(angle) * faceRadius * 0.48f,
+                            centre.y - std::cos(angle) * faceRadius * 0.48f);
+    pointer.lineTo(centre.x + std::sin(angle) * faceRadius * 0.83f,
+                   centre.y - std::cos(angle) * faceRadius * 0.83f);
+    g.setColour(ink);
+    g.strokePath(pointer, juce::PathStrokeType(2.5f, juce::PathStrokeType::curved,
+                                               juce::PathStrokeType::rounded));
     if ((bool)slider.getProperties()["locked"])
     {
         g.setColour(pink);
@@ -106,8 +124,16 @@ void LOLLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& butto
                                           const juce::Colour& colour, bool over, bool)
 {
     const auto area = button.getLocalBounds().toFloat();
-    g.setColour(over ? colour.contrasting(0.06f) : colour);
-    g.fillRoundedRectangle(area, area.getHeight() * 0.5f);
+    const bool active = button.getToggleState();
+    const auto base = active ? violet : colour;
+    const auto fill = over ? base.brighter(0.13f) : base;
+    g.setGradientFill(juce::ColourGradient(fill.brighter(0.08f), area.getTopLeft(),
+                                          fill.darker(0.25f), area.getBottomRight(), false));
+    g.fillRoundedRectangle(area.reduced(1.0f), 12.0f);
+    g.setGradientFill(brand(0.0f, area.getWidth()));
+    g.setOpacity(active || over ? 0.85f : 0.32f);
+    g.drawRoundedRectangle(area.reduced(1.0f), 12.0f, 1.5f);
+    g.setOpacity(1.0f);
 }
 
 juce::Font LOLLookAndFeel::getLabelFont(juce::Label& label) { return label.getFont().boldened(); }
@@ -1622,7 +1648,7 @@ void LOLAudioProcessorEditor::drawWaveform(juce::Graphics& g)
     g.fillRect(screen);
 
     // Silk lines: one bright line and many faint ones, all following the real output.
-    const juce::Colour mint(0xff6ff0bd), sky(0xff72c8ff);
+    const juce::Colour mint(0xff40bfff), sky(0xfff45aca);
     juce::ColourGradient silk(mint.withAlpha(0.0f), 50.0f, 0.0f, sky.withAlpha(0.0f), 1050.0f, 0.0f, false);
     silk.addColour(0.25, mint);
     silk.addColour(0.75, sky);
@@ -1684,7 +1710,9 @@ void LOLAudioProcessorEditor::drawBackdrop(juce::Graphics& g)
 
     g.setColour(ink);
     g.setFont(juce::Font(juce::FontOptions(38.0f, juce::Font::bold)));
-    g.drawText("lol.", 28, 14, 80, 46, juce::Justification::centredLeft);
+    g.drawText("lol", 28, 14, 65, 46, juce::Justification::centredLeft);
+    g.setColour(pink);
+    g.fillEllipse(87.0f, 45.0f, 10.0f, 10.0f);
 
     auto panel = [&g](int x, int y, int w, int h, const char* title)
     {
@@ -1695,15 +1723,16 @@ void LOLAudioProcessorEditor::drawBackdrop(juce::Graphics& g)
         shape.addRoundedRectangle(area, corner);
         juce::DropShadow(juce::Colours::black.withAlpha(0.35f), 14, { 0, 4 }).drawForPath(g, shape);
 
-        // Frosted body: more opaque at the top left, clearer at the bottom right.
-        g.setGradientFill(juce::ColourGradient(juce::Colours::white.withAlpha(0.09f), area.getTopLeft(),
-                                               juce::Colours::white.withAlpha(0.03f), area.getBottomRight(), false));
+        // Dark glass keeps the controls legible over the neon lighting.
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff20233d), area.getTopLeft(),
+                                               juce::Colour(0xff101222), area.getBottomRight(), false));
         g.fillPath(shape);
 
         // Bright rim that catches the light.
-        g.setGradientFill(juce::ColourGradient(juce::Colours::white.withAlpha(0.28f), area.getTopLeft(),
-                                               juce::Colours::white.withAlpha(0.06f), area.getBottomRight(), false));
-        g.drawRoundedRectangle(area.reduced(1.0f), corner - 1.0f, 2.0f);
+        auto rim = brand(area.getX(), area.getRight());
+        rim.multiplyOpacity(0.65f);
+        g.setGradientFill(rim);
+        g.drawRoundedRectangle(area.reduced(1.0f), corner - 1.0f, 1.5f);
 
         g.setColour(ink);
         g.setFont(juce::Font(juce::FontOptions(18.0f, juce::Font::bold)));
