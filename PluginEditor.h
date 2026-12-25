@@ -94,6 +94,35 @@ private:
     LOLAudioProcessor& audioProcessor;
     LOLLookAndFeel lookAndFeel;   // declared before the components that use it
 
+    // Preset library overlay, shown only on the Presets page.
+    class Browser final : public juce::Component, private juce::ListBoxModel
+    {
+    public:
+        explicit Browser(LOLAudioProcessorEditor& owner);
+        void rebuild();
+        void resized() override;
+        void paint(juce::Graphics&) override;
+    private:
+        int getNumRows() override { return (int) ids.size(); }
+        void paintListBoxItem(int, juce::Graphics&, int, int, bool) override;
+        void selectedRowsChanged(int) override;
+        void updateDetails();
+        void toggleFavorite();
+        void deleteSelected();
+        LOLAudioProcessorEditor& editor;
+        juce::TextEditor search;
+        juce::ComboBox category;
+        juce::ListBox list;
+        juce::TextButton favorite, favoritesOnly, random, save, remove;
+        std::vector<int> ids;
+        juce::StringArray names;
+        bool rebuilding = false, onlyFavorites = false;
+        int selected = -1;
+        juce::String detail;
+        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Browser)
+    };
+    std::unique_ptr<Browser> browser;
+
     std::vector<std::unique_ptr<Knob>> knobs;
     std::array<LOLSlider, 4> macros;
     std::array<juce::Label, 4> macroLabels;
@@ -107,8 +136,9 @@ private:
         arpModeAttachment, arpRateAttachment, arpOctavesAttachment,
         distTypeAttachment, slopeAttachment;
     juce::TextButton generateButton, typeButton, saveButton, previousButton, nextButton;
-    std::array<juce::TextButton, 4> tabs;
-    std::array<juce::TextButton, 3> filterButtons;
+    std::array<juce::TextButton, 5> tabs;
+    std::array<juce::TextButton, 5> filterButtons;
+    juce::TextButton randomFilterButton;
     LOLMenuButton mutateButton;
     juce::TextButton undoButton, loadButton, reverseButton, loopButton;
     juce::Label sampleName;

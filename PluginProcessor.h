@@ -47,6 +47,7 @@ public:
     // Message thread only, like undoMutate().
     void mutate(int strength);
     void undoMutate();
+    void randomizeFilter();
     void clearMutateHistory() { mutateHistory.clear(); }
 
     // Locked parameters are left alone by presets, New Random and Mutate.

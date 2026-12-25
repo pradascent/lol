@@ -153,6 +153,7 @@ public:
         pitchEnv = 1.0f;
         phaseFm = 0.0;
         filterIC1 = {}; filterIC2 = {};
+        formIC1 = {}; formIC2 = {};
         filter2IC1 = {}; filter2IC2 = {};
         for (auto& phase : superPhase)
             phase = juce::Random::getSystemRandom().nextDouble();
@@ -286,6 +287,7 @@ public:
         // TPT state-variable low-pass. Coefficients are refreshed every few
         // samples so the envelope and LFO can move the cutoff.
         float k = 2.0f, a1 = 0.0f, a2 = 0.0f, a3 = 0.0f;
+        float f1 = 0.0f, f2 = 0.0f, f3 = 0.0f;
 
         const float fmDeep = parameters.getRawParameterValue("FM_DEEP")->load();
         const double fmRatio = parameters.getRawParameterValue("FM_RATIO")->load();
@@ -374,6 +376,13 @@ public:
                 a1 = 1.0f / (1.0f + g * (g + k));
                 a2 = g * a1;
                 a3 = g * a2;
+                if (filterType == 4)
+                {
+                    // Second parallel resonance for a vowel-like formant.
+                    const float fg = std::tan(juce::MathConstants<float>::pi * juce::jmin(safeCutoff * 2.4f, (float)sampleRate * 0.42f) / (float)sampleRate);
+                    f1 = 1.0f / (1.0f + fg * (fg + k));
+                    f2 = fg * f1; f3 = fg * f2;
+                }
                 // Second stage for 24 dB: fixed, gentle resonance.
                 b1 = 1.0f / (1.0f + g * (g + 1.41f));
                 b2 = g * b1;
@@ -465,8 +474,18 @@ public:
                 filterIC2[ch] = 2.0f * v2 - filterIC2[ch];
                 float filtered = filterType == 1 ? v1
                                : filterType == 2 ? sample - k * v1 - v2
-                               : v2;
-                if (steep)
+                               : filterType == 3 ? sample - k * v1
+                               : filterType == 4 ? k * v1 : v2;
+                if (filterType == 4)
+                {
+                    const float z = sample - formIC2[ch];
+                    const float band = f1 * formIC1[ch] + f2 * z;
+                    const float low = formIC2[ch] + f2 * formIC1[ch] + f3 * z;
+                    formIC1[ch] = 2.0f * band - formIC1[ch];
+                    formIC2[ch] = 2.0f * low - formIC2[ch];
+                    filtered = 0.65f * filtered + 0.35f * k * band;
+                }
+                if (steep && filterType < 3)
                 {
                     const float in = std::tanh(filtered);   // saturation between the stages
                     const float w3 = in - filter2IC2[ch];
@@ -563,6 +582,7 @@ private:
     double lfo2Phase = 0.0, wobblePhase = 0.0;
     std::array<double, 4> superPhase {};
     std::array<float, 2> filter2IC1 {}, filter2IC2 {};
+    std::array<float, 2> formIC1 {}, formIC2 {};
     juce::ADSR envelope;
     double frequency = 110.0;
     double bend = 1.0;
@@ -641,7 +661,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout LOLAudioProcessor::createPar
     layout.push_back(std::make_unique<Float>("NOISE", "Noise", 0.0f, 1.0f, 0.0f));
     layout.push_back(std::make_unique<Float>("PITCH_ENV", "Pitch Envelope", 0.0f, 1.0f, 0.0f));
     layout.push_back(std::make_unique<Choice>("FILTER_TYPE", "Filter Type",
-        juce::StringArray{ "Low-pass", "Band-pass", "High-pass" }, 0));
+        juce::StringArray{ "Low-pass", "Band-pass", "High-pass", "Notch", "Formant" }, 0));
     layout.push_back(std::make_unique<Float>("CHORUS", "Chorus", 0.0f, 1.0f, 0.0f));
     layout.push_back(std::make_unique<Float>("DELAY", "Delay", 0.0f, 1.0f, 0.2f));
     layout.push_back(std::make_unique<Float>("FOLD", "Fold", 0.0f, 1.0f, 0.0f));
@@ -1222,12 +1242,10 @@ void LOLAudioProcessor::mutate(int strength)
     auto& random = juce::Random::getSystemRandom();
     auto real = [this](const char* id) { return parameters.getRawParameterValue(id)->load(); };
 
-    // Only settings that change colour and space without breaking the sound.
-    // Noise, fold, drive, FM, resonance, attack and wave shapes are never touched.
-    // step is the largest change at "medium", in the parameter's own units.
+    // Strong mutations reshape the filter; softer settings retain more of the sound.
     struct Target { const char* id; float step, low, high; };
     const Target targets[] = {
-        { "CUTOFF",   0.4f,  200.0f, 18000.0f },   // step is in octaves
+        { "CUTOFF",   1.4f,  80.0f, 18000.0f },   // step is in octaves
         { "OSC_MIX",  0.10f, 0.0f, 0.6f },
         { "MOVEMENT", 0.12f, 0.0f, 0.7f },
         { "DECAY",    0.20f, 0.05f, 4.0f },        // step is a fraction of the value
@@ -1250,8 +1268,8 @@ void LOLAudioProcessor::mutate(int strength)
     }
 
     Snapshot before;
-    const int howMany[] = { 2, 3, 5 };
-    const float amount[] = { 0.5f, 1.0f, 1.8f };
+    const int howMany[] = { 2, 4, 9 };
+    const float amount[] = { 0.5f, 1.2f, 2.8f };
 
     for (int n = 0; n < howMany[strength] && !candidates.empty(); ++n)
     {
@@ -1377,4 +1395,31 @@ void LOLAudioProcessor::setStateInformation(const void* data, int size)
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 {
     return new LOLAudioProcessor();
+}
+
+
+void LOLAudioProcessor::randomizeFilter()
+{
+    auto& rng = juce::Random::getSystemRandom();
+    Snapshot before;
+    auto change = [&](const char* id, float value)
+    {
+        if (isLocked(id)) return;
+        auto* p = parameters.getParameter(id);
+        if (!p) return;
+        before.push_back({p, p->getValue()});
+        p->beginChangeGesture();
+        p->setValueNotifyingHost(p->convertTo0to1(value));
+        p->endChangeGesture();
+    };
+    change("CUTOFF", 100.0f * std::pow(180.0f, rng.nextFloat()));
+    change("RESONANCE", 0.15f + 0.75f * rng.nextFloat());
+    change("FILTER_TYPE", (float)rng.nextInt(5));
+    change("DRIVE", 0.15f + 0.65f * rng.nextFloat());
+    change("SLOPE", (float)rng.nextInt(2));
+    if (!before.empty())
+    {
+        mutateHistory.push_back(std::move(before));
+        if (mutateHistory.size() > 20) mutateHistory.erase(mutateHistory.begin());
+    }
 }
