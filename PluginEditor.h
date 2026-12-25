@@ -102,7 +102,12 @@ private:
         void rebuild();
         void resized() override;
         void paint(juce::Graphics&) override;
+        void mouseUp(const juce::MouseEvent&) override;
     private:
+        void listBoxItemClicked(int, const juce::MouseEvent&) override;
+        bool isInCategory(int id, int cat) const;
+        juce::StringArray favourites() const;
+        int currentCategory = 0;
         int getNumRows() override { return (int) ids.size(); }
         void paintListBoxItem(int, juce::Graphics&, int, int, bool) override;
         void selectedRowsChanged(int) override;
@@ -111,7 +116,6 @@ private:
         void deleteSelected();
         LOLAudioProcessorEditor& editor;
         juce::TextEditor search;
-        juce::ComboBox category;
         juce::ListBox list;
         juce::TextButton favorite, favoritesOnly, random, save, remove;
         std::vector<int> ids;
