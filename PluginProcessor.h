@@ -106,6 +106,7 @@ private:
     std::array<float, 3> ottLevel {}, ottGain { 1.0f, 1.0f, 1.0f };
     int ottCounter = 0;
     bool ottWasOn = false;
+    float limiterGain = 1.0f;
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 

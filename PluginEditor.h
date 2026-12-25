@@ -117,7 +117,6 @@ private:
     std::unique_ptr<juce::AlertWindow> saveWindow;
 
     juce::Array<juce::File> userPresets;
-    std::deque<std::array<float, 160>> history;
     int page = 0, shownPresetId = -1;
     int generateType = 0;   // last choice in the type menu
     // Everything that does not move, drawn once and reused on every frame.

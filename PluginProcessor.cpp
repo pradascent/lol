@@ -297,7 +297,8 @@ public:
         const float pitchEnvDecay = (float)std::exp(-1.0 / (0.035 * sampleRate));
         double pitch = 1.0;
 
-        const float outputGain = 0.19f;
+        // Supersaw and distortion add loudness, so the level comes down with them.
+        const float outputGain = 0.19f / ((1.0f + 0.6f * load("SUPER")) * (1.0f + 0.4f * load("DIST")));
 
         // Morph walks from shape A through the other waves: sine, triangle, saw, square, bright.
         const int order[] = { 0, 3, 1, 2, 4 };
@@ -695,6 +696,7 @@ void LOLAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     setLatencySamples(juce::roundToInt(oversampling->getLatencyInSamples()));
     oversampledMidi.ensureSize(8192);
     arpMidi.ensureSize(8192);
+    limiterGain = 1.0f;
     resetArpeggiator();
     synth.setCurrentPlaybackSampleRate(sampleRate * 2.0);
 
@@ -854,18 +856,21 @@ void LOLAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
 
     processOtt(buffer, parameters.getRawParameterValue("OTT")->load());
 
-    for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+    // Output gain, then a stereo limiter: it turns loud sounds down instead of
+    // clipping them. Instant attack, about 120 ms release, ceiling 0.9.
+    const float limiterRelease = (float)std::exp(-1.0 / (0.12 * getSampleRate()));
+    for (int i = 0; i < buffer.getNumSamples(); ++i)
     {
-        // Output gain with a soft ceiling: unchanged below 0.8, never above 1.0.
-        auto* data = buffer.getWritePointer(channel);
-        for (int i = 0; i < buffer.getNumSamples(); ++i)
-        {
-            float x = data[i] * 0.88f;
-            const float a = std::abs(x);
-            if (a > 0.8f)
-                x = std::copysign(0.8f + 0.2f * std::tanh((a - 0.8f) / 0.2f), x);
-            data[i] = x;
-        }
+        float peak = 0.0f;
+        for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+            peak = juce::jmax(peak, std::abs(buffer.getSample(channel, i) * 0.88f));
+
+        const float wanted = peak > 0.9f ? 0.9f / peak : 1.0f;
+        limiterGain = wanted < limiterGain ? wanted
+                                           : wanted + (limiterGain - wanted) * limiterRelease;
+
+        for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+            buffer.setSample(channel, i, buffer.getSample(channel, i) * 0.88f * limiterGain);
     }
 
     if (buffer.getNumChannels() > 0)

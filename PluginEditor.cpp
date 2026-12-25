@@ -37,7 +37,10 @@ const char* const presetNames[] = {
     "Acid Bass", "Wobble", "Synth Brass", "808", "FM Bell", "E-Piano", "FM Metal Bass",
     "Chip Lead", "Phone Keys", "Air Pad", "Laser", "Organ", "Marimba", "Strings", "Reese Bass",
     "Wind", "Alien", "Dub Wobble", "Growl", "Screech",
-    "Neuro Bass", "Yoi Bass", "Donk", "House Bass", "Hyper Saw", "Retro Lead", "Scream Lead", "Whistle", "Future Pluck", "Music Box", "Kalimba", "Synthwave Keys", "Dark Pad", "Choir", "Shimmer", "Riser", "UFO", "Rain" };
+    "Neuro Bass", "Yoi Bass", "Donk", "House Bass", "Hyper Saw", "Retro Lead", "Scream Lead", "Whistle", "Future Pluck", "Music Box", "Kalimba", "Synthwave Keys", "Dark Pad", "Choir", "Shimmer", "Riser", "UFO", "Rain",
+    "Neon Supersaw", "OTT Pluck", "Morph Pad", "Crush Lead", "Screamer", "Wide Brass", "Fat Reese", "Acid 24", "OTT Wobble", "Fold Growl", "Morph Keys", "Super Stab",
+    "Bounce Lead", "Game Pluck", "Dream Bells", "Detuned Flute", "Space Pad", "Candy Keys", "Whine Lead", "Bounce 808",
+    "Rage Lead", "Dark Stab", "Crushed Square", "Vamp Organ", "Siren Lead", "Ice Bells", "Hard Pad", "Blown 808" };
 }
 
 LOLLookAndFeel::LOLLookAndFeel()
@@ -668,6 +671,9 @@ void LOLAudioProcessorEditor::refreshPresets()
 {
     presetBox.clear(juce::dontSendNotification);
     const Category categories[] = {
+        { "Rage (F1lthy style)", { 65, 66, 67, 68, 69, 70, 71, 72 } },
+        { "Bounce (Pierre style)", { 57, 58, 59, 60, 61, 62, 63, 64 } },
+        { "New", { 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56 } },
         { "Bass", { 6, 7, 8, 10, 13, 21, 24, 25, 26, 27, 28, 29, 30 } },
         { "Lead", { 3, 5, 9, 14, 31, 32, 33, 34 } },
         { "Keys & Pluck", { 0, 1, 2, 11, 12, 15, 18, 19, 35, 36, 37, 38 } },
@@ -816,7 +822,7 @@ void LOLAudioProcessorEditor::timerCallback()
     for (int i = 0; i < 3; ++i)
         filterButtons[(size_t)i].setToggleState(i == filter, juce::dontSendNotification);
 
-    // Keep the last 18 snapshots of the output for the layered waveform.
+    // Take the latest output for the silk lines.
     static constexpr int size = LOLAudioProcessor::scopeSize;
     const int newest = audioProcessor.scopePosition.load(std::memory_order_relaxed);
     auto sample = [this, newest](int i)
@@ -846,13 +852,6 @@ void LOLAudioProcessorEditor::timerCallback()
     }
     // The glow rises quickly with the sound and fades slowly.
     glow = juce::jmax(juce::jmin(1.0f, level * 3.0f), glow * 0.865f);
-
-    if (++tick % 2 == 0)
-    {
-        history.push_front(shownLine);
-        if (history.size() > 18)
-            history.pop_back();
-    }
 
     lfoPhase += audioProcessor.effectiveLfoRate.load() / 30.0f;
     lfoPhase -= std::floor(lfoPhase);
@@ -1038,6 +1037,34 @@ void LOLAudioProcessorEditor::loadPreset(int presetIndex)
             case 42: apply({ { "SHAPE_A", 1.0f }, { "NOISE", 0.5f }, { "UNISON", 1.0f }, { "FILTER_TYPE", 2.0f }, { "CUTOFF", 300.0f }, { "FENV", 0.7f }, { "ATTACK", 2.0f }, { "DECAY", 3.0f }, { "RELEASE", 1.0f }, { "REVERB", 0.4f } }); break;
             case 43: apply({ { "FM_DEEP", 0.5f }, { "FM_RATIO", 0.5f }, { "LFO", 1.0f }, { "LFO_RATE", 6.0f }, { "CUTOFF", 1500.0f }, { "RESONANCE", 0.8f }, { "DELAY", 0.5f }, { "REVERB", 0.3f } }); break;
             case 44: apply({ { "NOISE", 1.0f }, { "FILTER_TYPE", 2.0f }, { "CUTOFF", 5000.0f }, { "LFO", 0.15f }, { "LFO_RATE", 0.3f }, { "ATTACK", 1.0f }, { "RELEASE", 2.0f }, { "REVERB", 0.5f } }); break;
+            case 45: apply({ { "SHAPE_A", 1.00f }, { "SHAPE_B", 1.00f }, { "OSC_MIX", 0.50f }, { "MOVEMENT", 0.60f }, { "UNISON", 0.90f }, { "SUPER", 0.75f }, { "CUTOFF", 9000.00f }, { "ATTACK", 0.01f }, { "RELEASE", 0.40f }, { "CHORUS", 0.30f }, { "DELAY", 0.20f }, { "REVERB", 0.25f }, { "OTT", 0.30f } }); break;   // Neon Supersaw
+            case 46: apply({ { "SHAPE_A", 1.00f }, { "SUPER", 0.40f }, { "CUTOFF", 700.00f }, { "FENV", 0.75f }, { "DECAY", 0.30f }, { "SUSTAIN", 0.00f }, { "RELEASE", 0.30f }, { "OTT", 0.60f }, { "DELAY", 0.30f }, { "REVERB", 0.20f }, { "SLOPE", 1.00f } }); break;   // OTT Pluck
+            case 47: apply({ { "SHAPE_A", 0.00f }, { "MORPH", 0.35f }, { "LFO2_TARGET", 4.00f }, { "LFO2_DEPTH", 0.55f }, { "LFO2_RATE", 0.20f }, { "UNISON", 0.60f }, { "CUTOFF", 5000.00f }, { "ATTACK", 0.90f }, { "RELEASE", 2.50f }, { "CHORUS", 0.60f }, { "REVERB", 0.45f } }); break;   // Morph Pad
+            case 48: apply({ { "SHAPE_A", 2.00f }, { "DIST", 0.45f }, { "DIST_TYPE", 3.00f }, { "CUTOFF", 6000.00f }, { "SUSTAIN", 0.80f }, { "RELEASE", 0.15f }, { "DELAY", 0.30f }, { "REVERB", 0.12f } }); break;   // Crush Lead
+            case 49: apply({ { "SHAPE_A", 1.00f }, { "SUPER", 0.30f }, { "CUTOFF", 2800.00f }, { "RESONANCE", 0.60f }, { "SLOPE", 1.00f }, { "DIST", 0.50f }, { "FOLD", 0.20f }, { "LFO2_TARGET", 0.00f }, { "LFO2_DEPTH", 0.12f }, { "LFO2_RATE", 5.50f }, { "DELAY", 0.25f } }); break;   // Screamer
+            case 50: apply({ { "SHAPE_A", 1.00f }, { "SHAPE_B", 1.00f }, { "OSC_MIX", 0.50f }, { "MOVEMENT", 0.40f }, { "SUPER", 0.45f }, { "CUTOFF", 900.00f }, { "FENV", 0.65f }, { "ATTACK", 0.06f }, { "DECAY", 0.70f }, { "SUSTAIN", 0.70f }, { "RELEASE", 0.30f }, { "OTT", 0.25f }, { "REVERB", 0.20f } }); break;   // Wide Brass
+            case 51: apply({ { "SHAPE_A", 1.00f }, { "SHAPE_B", 1.00f }, { "OSC_MIX", 0.50f }, { "MOVEMENT", 0.90f }, { "SUB", 0.50f }, { "UNISON", 0.35f }, { "CUTOFF", 800.00f }, { "SLOPE", 1.00f }, { "DIST", 0.20f }, { "OTT", 0.30f }, { "SUSTAIN", 0.90f }, { "RELEASE", 0.12f }, { "REVERB", 0.00f } }); break;   // Fat Reese
+            case 52: apply({ { "SHAPE_A", 1.00f }, { "CUTOFF", 300.00f }, { "RESONANCE", 0.75f }, { "FENV", 0.85f }, { "SLOPE", 1.00f }, { "DECAY", 0.28f }, { "SUSTAIN", 0.20f }, { "RELEASE", 0.10f }, { "DIST", 0.35f }, { "REVERB", 0.03f } }); break;   // Acid 24
+            case 53: apply({ { "SHAPE_A", 1.00f }, { "SHAPE_B", 2.00f }, { "OSC_MIX", 0.45f }, { "SUB", 0.60f }, { "CUTOFF", 500.00f }, { "RESONANCE", 0.55f }, { "LFO", 0.95f }, { "LFO_RATE", 4.67f }, { "SLOPE", 1.00f }, { "DIST", 0.25f }, { "OTT", 0.60f }, { "SUSTAIN", 1.00f }, { "RELEASE", 0.10f }, { "REVERB", 0.00f } }); break;   // OTT Wobble
+            case 54: apply({ { "SHAPE_A", 1.00f }, { "SUB", 0.55f }, { "FM_DEEP", 0.35f }, { "CUTOFF", 800.00f }, { "RESONANCE", 0.55f }, { "LFO", 0.85f }, { "LFO_RATE", 4.67f }, { "LFO2_TARGET", 2.00f }, { "LFO2_DEPTH", 0.40f }, { "LFO2_RATE", 2.33f }, { "SLOPE", 1.00f }, { "OTT", 0.55f }, { "SUSTAIN", 1.00f }, { "RELEASE", 0.10f }, { "REVERB", 0.00f } }); break;   // Fold Growl
+            case 55: apply({ { "SHAPE_A", 0.00f }, { "MORPH", 0.25f }, { "FM_DEEP", 0.20f }, { "FM_RATIO", 2.00f }, { "DECAY", 1.30f }, { "SUSTAIN", 0.20f }, { "RELEASE", 0.45f }, { "LFO2_TARGET", 1.00f }, { "LFO2_DEPTH", 0.30f }, { "LFO2_RATE", 4.50f }, { "CHORUS", 0.50f }, { "REVERB", 0.20f } }); break;   // Morph Keys
+            case 56: apply({ { "SHAPE_A", 1.00f }, { "SUPER", 0.85f }, { "UNISON", 0.70f }, { "CUTOFF", 1500.00f }, { "FENV", 0.70f }, { "DECAY", 0.22f }, { "SUSTAIN", 0.10f }, { "RELEASE", 0.18f }, { "OTT", 0.45f }, { "DIST", 0.15f }, { "DELAY", 0.35f }, { "REVERB", 0.20f } }); break;   // Super Stab
+            case 57: apply({ { "SHAPE_A", 2.00f }, { "SHAPE_B", 3.00f }, { "OSC_MIX", 0.45f }, { "MOVEMENT", 0.35f }, { "CUTOFF", 4200.00f }, { "ATTACK", 0.01f }, { "DECAY", 0.35f }, { "SUSTAIN", 0.55f }, { "RELEASE", 0.22f }, { "LFO2_TARGET", 0.00f }, { "LFO2_DEPTH", 0.08f }, { "LFO2_RATE", 4.80f }, { "CHORUS", 0.45f }, { "DELAY", 0.35f }, { "REVERB", 0.25f } }); break;   // Bounce Lead
+            case 58: apply({ { "SHAPE_A", 2.00f }, { "CUTOFF", 2600.00f }, { "FENV", 0.40f }, { "DECAY", 0.22f }, { "SUSTAIN", 0.00f }, { "RELEASE", 0.25f }, { "PITCH_ENV", 0.04f }, { "DELAY", 0.45f }, { "REVERB", 0.25f } }); break;   // Game Pluck
+            case 59: apply({ { "SHAPE_A", 0.00f }, { "FM_DEEP", 0.22f }, { "FM_RATIO", 4.00f }, { "OSC_C", 0.25f }, { "DETUNE", 12.00f }, { "CUTOFF", 9000.00f }, { "DECAY", 1.40f }, { "SUSTAIN", 0.00f }, { "RELEASE", 1.20f }, { "CHORUS", 0.60f }, { "DELAY", 0.40f }, { "REVERB", 0.45f } }); break;   // Dream Bells
+            case 60: apply({ { "SHAPE_A", 3.00f }, { "SHAPE_B", 0.00f }, { "OSC_MIX", 0.40f }, { "MOVEMENT", 0.55f }, { "CUTOFF", 3200.00f }, { "ATTACK", 0.05f }, { "SUSTAIN", 0.85f }, { "RELEASE", 0.35f }, { "LFO2_TARGET", 0.00f }, { "LFO2_DEPTH", 0.10f }, { "LFO2_RATE", 5.20f }, { "DELAY", 0.30f }, { "REVERB", 0.35f } }); break;   // Detuned Flute
+            case 61: apply({ { "SHAPE_A", 1.00f }, { "SHAPE_B", 3.00f }, { "OSC_MIX", 0.50f }, { "MOVEMENT", 0.80f }, { "SUPER", 0.30f }, { "CUTOFF", 1800.00f }, { "ATTACK", 0.50f }, { "RELEASE", 1.80f }, { "CHORUS", 0.85f }, { "DELAY", 0.25f }, { "REVERB", 0.55f } }); break;   // Space Pad
+            case 62: apply({ { "SHAPE_A", 3.00f }, { "SHAPE_B", 2.00f }, { "OSC_MIX", 0.25f }, { "FM_DEEP", 0.12f }, { "FM_RATIO", 2.00f }, { "CUTOFF", 3800.00f }, { "DECAY", 0.90f }, { "SUSTAIN", 0.30f }, { "RELEASE", 0.40f }, { "LFO2_TARGET", 1.00f }, { "LFO2_DEPTH", 0.20f }, { "LFO2_RATE", 5.00f }, { "CHORUS", 0.70f }, { "DELAY", 0.20f }, { "REVERB", 0.30f } }); break;   // Candy Keys
+            case 63: apply({ { "SHAPE_A", 1.00f }, { "SHAPE_B", 2.00f }, { "OSC_MIX", 0.30f }, { "CUTOFF", 5500.00f }, { "RESONANCE", 0.30f }, { "ATTACK", 0.03f }, { "SUSTAIN", 0.80f }, { "RELEASE", 0.30f }, { "LFO2_TARGET", 0.00f }, { "LFO2_DEPTH", 0.22f }, { "LFO2_RATE", 5.50f }, { "DIST", 0.15f }, { "DELAY", 0.40f }, { "REVERB", 0.30f } }); break;   // Whine Lead
+            case 64: apply({ { "SHAPE_A", 0.00f }, { "SUB", 0.60f }, { "PITCH_ENV", 0.18f }, { "DRIVE", 0.40f }, { "DIST", 0.20f }, { "CUTOFF", 1800.00f }, { "DECAY", 1.60f }, { "SUSTAIN", 0.40f }, { "RELEASE", 0.25f }, { "REVERB", 0.00f } }); break;   // Bounce 808
+            case 65: apply({ { "SHAPE_A", 1.00f }, { "SHAPE_B", 1.00f }, { "OSC_MIX", 0.50f }, { "MOVEMENT", 0.70f }, { "SUPER", 0.70f }, { "UNISON", 0.50f }, { "CUTOFF", 6500.00f }, { "SUSTAIN", 0.90f }, { "RELEASE", 0.12f }, { "DIST", 0.45f }, { "OTT", 0.40f }, { "REVERB", 0.12f } }); break;   // Rage Lead
+            case 66: apply({ { "SHAPE_A", 1.00f }, { "SHAPE_B", 2.00f }, { "OSC_MIX", 0.40f }, { "SUPER", 0.40f }, { "CUTOFF", 1200.00f }, { "FENV", 0.65f }, { "DECAY", 0.20f }, { "SUSTAIN", 0.15f }, { "RELEASE", 0.12f }, { "DIST", 0.50f }, { "SLOPE", 1.00f }, { "OTT", 0.30f }, { "REVERB", 0.10f } }); break;   // Dark Stab
+            case 67: apply({ { "SHAPE_A", 2.00f }, { "CUTOFF", 5000.00f }, { "SUSTAIN", 0.85f }, { "RELEASE", 0.08f }, { "DIST", 0.55f }, { "DIST_TYPE", 3.00f }, { "DELAY", 0.20f }, { "REVERB", 0.08f } }); break;   // Crushed Square
+            case 68: apply({ { "SHAPE_A", 2.00f }, { "SHAPE_B", 1.00f }, { "OSC_MIX", 0.35f }, { "OSC_C", 0.45f }, { "DETUNE", 12.00f }, { "CUTOFF", 3200.00f }, { "SUSTAIN", 1.00f }, { "RELEASE", 0.10f }, { "DIST", 0.35f }, { "OTT", 0.35f }, { "REVERB", 0.30f } }); break;   // Vamp Organ
+            case 69: apply({ { "SHAPE_A", 1.00f }, { "SUPER", 0.35f }, { "CUTOFF", 4000.00f }, { "RESONANCE", 0.55f }, { "SUSTAIN", 0.90f }, { "RELEASE", 0.25f }, { "LFO2_TARGET", 0.00f }, { "LFO2_DEPTH", 0.35f }, { "LFO2_RATE", 6.00f }, { "DIST", 0.35f }, { "DELAY", 0.30f } }); break;   // Siren Lead
+            case 70: apply({ { "SHAPE_A", 0.00f }, { "FM_DEEP", 0.30f }, { "FM_RATIO", 5.00f }, { "CUTOFF", 11000.00f }, { "DECAY", 0.80f }, { "SUSTAIN", 0.00f }, { "RELEASE", 0.60f }, { "DIST", 0.20f }, { "OTT", 0.45f }, { "DELAY", 0.35f }, { "REVERB", 0.35f } }); break;   // Ice Bells
+            case 71: apply({ { "SHAPE_A", 1.00f }, { "SHAPE_B", 1.00f }, { "OSC_MIX", 0.50f }, { "MOVEMENT", 0.90f }, { "SUPER", 0.60f }, { "CUTOFF", 2200.00f }, { "ATTACK", 0.20f }, { "RELEASE", 1.00f }, { "DIST", 0.30f }, { "OTT", 0.35f }, { "CHORUS", 0.50f }, { "REVERB", 0.40f } }); break;   // Hard Pad
+            case 72: apply({ { "SHAPE_A", 0.00f }, { "SUB", 0.70f }, { "PITCH_ENV", 0.15f }, { "DRIVE", 0.80f }, { "DIST", 0.55f }, { "DIST_TYPE", 1.00f }, { "CUTOFF", 2500.00f }, { "DECAY", 2.00f }, { "SUSTAIN", 0.50f }, { "RELEASE", 0.20f }, { "REVERB", 0.00f } }); break;   // Blown 808
             default: break;
         }
         return;
@@ -1345,6 +1372,26 @@ void LOLAudioProcessorEditor::generate(int type)
         setParameter("SMP_START", random.nextInt(3) == 0 ? random.nextFloat() * 0.5f : 0.0f);
         setParameter("SMP_REVERSE", random.nextInt(4) == 0 ? 1.0f : 0.0f);
     }
+    // Every page gets new values, in moderate amounts so the result stays clean.
+    // Some types and recipes below then override these with their own.
+    {
+        auto any = [this, &random](const char* id, float low, float high)
+        { setParameter(id, low + random.nextFloat() * (high - low)); };
+        any("SUPER", 0.0f, 0.5f);
+        any("MORPH", 0.0f, 0.35f);
+        any("DIST", 0.0f, 0.2f);
+        any("OTT", 0.0f, 0.35f);
+        setParameter("SLOPE", (float)random.nextInt(2));
+        setParameter("DIST_TYPE", (float)random.nextInt(2));   // soft or hard
+        setParameter("LFO2_TARGET", (float)(random.nextBool() ? 3 : 4));   // mix or morph
+        any("LFO2_DEPTH", 0.0f, 0.3f);
+        any("LFO2_RATE", 0.2f, 6.0f);
+        any("MACRO_DIRT", 0.0f, 0.2f);
+        any("MACRO_WIDTH", 0.0f, 0.4f);
+        any("MACRO_SPACE", 0.0f, 0.3f);
+        setParameter("MACRO_WOBBLE", random.nextInt(5) == 0 ? 0.2f + random.nextFloat() * 0.3f : 0.0f);
+    }
+
     // Most "Random" sounds start from one of the styles; the rest are completely free.
     if (type == 0 && random.nextInt(3) != 0)
         type = 1 + random.nextInt(8);
@@ -1571,65 +1618,51 @@ void LOLAudioProcessorEditor::drawWaveform(juce::Graphics& g)
     frame.addRoundedRectangle(screen, 22.0f);
     g.reduceClipRegion(frame);
 
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff0b0b14), 0.0f, screen.getY(),
-                                           juce::Colour(0xff1d1638), 0.0f, screen.getBottom(), false));
+    g.setColour(juce::Colour(0xff0c0f0f));
     g.fillRect(screen);
 
-    // Soft light behind the wave that follows the volume.
-    g.setGradientFill(juce::ColourGradient(violet.withAlpha(0.10f + 0.25f * glow), 550.0f, 266.0f,
-                                           violet.withAlpha(0.0f), 550.0f, 130.0f, true));
-    g.fillRect(screen);
+    // Silk lines: one bright line and many faint ones, all following the real output.
+    const juce::Colour mint(0xff6ff0bd), sky(0xff72c8ff);
+    juce::ColourGradient silk(mint.withAlpha(0.0f), 50.0f, 0.0f, sky.withAlpha(0.0f), 1050.0f, 0.0f, false);
+    silk.addColour(0.25, mint);
+    silk.addColour(0.75, sky);
 
-    auto build = [](const std::array<float, 160>& values, float left, float width, float base, float height)
+    constexpr int count = 18, points = 160;
+    const float height = 40.0f + 26.0f * glow;   // louder sound, taller lines
+
+    for (int line = 0; line < count; ++line)
     {
+        const float k = (float)line / (float)(count - 1);
+        const bool front = line == count - 1;
         juce::Path path;
-        path.startNewSubPath(left, base - values[0] * height);
-        for (int i = 1; i < 159; ++i)   // curves through the midpoints: no sharp corners
+
+        for (int i = 0; i < points; ++i)
         {
-            const float x = left + width * (float)i / 159.0f, next = left + width * (float)(i + 1) / 159.0f;
-            const float y = base - values[(size_t)i] * height, nextY = base - values[(size_t)i + 1] * height;
-            path.quadraticTo(x, y, 0.5f * (x + next), 0.5f * (y + nextY));
+            const float t = (float)i / (float)(points - 1);
+            // Zero at both ends, so the lines meet and fade there.
+            const float envelope = std::pow(juce::jmax(0.0f, std::sin(juce::MathConstants<float>::pi * t)), 1.5f);
+            // Smoothed output; each line looks at it slightly further along.
+            const int at = i + (count - 1 - line) * 2;
+            const float audio = 0.25f * shownLine[(size_t)juce::jmin(points - 1, juce::jmax(0, at - 1))]
+                              + 0.50f * shownLine[(size_t)juce::jmin(points - 1, at)]
+                              + 0.25f * shownLine[(size_t)juce::jmin(points - 1, at + 1)];
+            const float drift = std::sin(t * 9.0f - idlePhase + k * 2.4f) * 0.30f
+                              + std::sin(t * 22.0f + idlePhase * 0.7f - k * 4.0f) * 0.12f;
+            const float y = 216.0f - height * envelope * (0.35f + 0.65f * k) * (0.75f * audio + drift);
+            const float x = 50.0f + 1000.0f * t;
+
+            if (i == 0) path.startNewSubPath(x, y);
+            else        path.lineTo(x, y);
         }
-        path.lineTo(left + width, base - values[159] * height);
-        return path;
-    };
 
-    // Older snapshots recede into the distance.
-    for (int layer = (int)history.size() - 1; layer > 0; layer -= 2)
-    {
-        const float depth = (float)layer / 18.0f;
-        const float left = 50.0f + depth * 165.0f, width = 1000.0f - depth * 330.0f;
-        auto gradient = brand(left, left + width);
-        gradient.multiplyOpacity((1.0f - depth) * 0.6f);
+        auto gradient = silk;
+        gradient.multiplyOpacity(front ? 1.0f : 0.12f + 0.55f * k);
         g.setGradientFill(gradient);
-        g.strokePath(build(history[(size_t)layer], left, width, 268.0f - depth * 90.0f,
-                           34.0f * (1.0f - depth * 0.5f)),
-                     juce::PathStrokeType(2.0f));
+        g.strokePath(path, juce::PathStrokeType(front ? 2.2f : 0.9f, juce::PathStrokeType::curved,
+                                                juce::PathStrokeType::rounded));
     }
-
-    const auto front = build(shownLine, 50.0f, 1000.0f, 268.0f, 34.0f);
-
-    auto fill = front;
-    fill.lineTo(1050.0f, screen.getBottom());
-    fill.lineTo(50.0f, screen.getBottom());
-    fill.closeSubPath();
-    g.setGradientFill(juce::ColourGradient(violet.withAlpha(0.35f), 0.0f, 236.0f,
-                                           violet.withAlpha(0.0f), 0.0f, screen.getBottom(), false));
-    g.fillPath(fill);
-
-    // Neon glow: wide faint strokes under a thin bright one.
-    for (const auto& pass : { std::pair<float, float> { 9.0f, 0.14f },
-                              { 5.0f, 0.35f }, { 2.6f, 1.0f } })
-    {
-        auto gradient = brand(50.0f, 1050.0f);
-        gradient.multiplyOpacity(pass.second * (pass.first < 3.0f ? 1.0f : 0.7f + 0.3f * glow));
-        g.setGradientFill(gradient);
-        g.strokePath(front, juce::PathStrokeType(pass.first * 1.4f, juce::PathStrokeType::curved,
-                                                 juce::PathStrokeType::rounded));
-    }
-    g.setColour(juce::Colours::white.withAlpha(0.55f));
-    g.strokePath(front, juce::PathStrokeType(1.6f));
 }
+
 
 void LOLAudioProcessorEditor::drawBackdrop(juce::Graphics& g)
 {
