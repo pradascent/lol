@@ -1627,7 +1627,7 @@ void LOLAudioProcessorEditor::drawWaveform(juce::Graphics& g)
     silk.addColour(0.25, mint);
     silk.addColour(0.75, sky);
 
-    constexpr int count = 18, points = 160;
+    constexpr int count = 9, points = 160;
     const float height = 40.0f + 26.0f * glow;   // louder sound, taller lines
 
     for (int line = 0; line < count; ++line)
@@ -1642,7 +1642,7 @@ void LOLAudioProcessorEditor::drawWaveform(juce::Graphics& g)
             // Zero at both ends, so the lines meet and fade there.
             const float envelope = std::pow(juce::jmax(0.0f, std::sin(juce::MathConstants<float>::pi * t)), 1.5f);
             // Smoothed output; each line looks at it slightly further along.
-            const int at = i + (count - 1 - line) * 2;
+            const int at = i + (count - 1 - line) * 4;
             const float audio = 0.25f * shownLine[(size_t)juce::jmin(points - 1, juce::jmax(0, at - 1))]
                               + 0.50f * shownLine[(size_t)juce::jmin(points - 1, at)]
                               + 0.25f * shownLine[(size_t)juce::jmin(points - 1, at + 1)];

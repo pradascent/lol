@@ -320,11 +320,11 @@ public:
 
         // Supersaw: six more detuned saws, three per side.
         const float super = load("SUPER");
-        const double superCents[] = { -19.0, -11.0, -4.0, 4.0, 11.0, 19.0 };
-        std::array<double, 6> superStep {};
-        for (size_t v = 0; v < 6; ++v)
+        const double superCents[] = { -18.0, -7.0, 7.0, 18.0 };
+        std::array<double, 4> superStep {};
+        for (size_t v = 0; v < 4; ++v)
             superStep[v] = incrementA * std::pow(2.0, superCents[v] / 1200.0);
-        auto levelSuper = WaveBank::levelFor(superStep[5]);
+        auto levelSuper = WaveBank::levelFor(superStep[3]);
 
         const float distBase = load("DIST");
         const float dist = distBase + (1.0f - distBase) * 0.7f * load("MACRO_DIRT");
@@ -378,7 +378,7 @@ public:
                 b1 = 1.0f / (1.0f + g * (g + 1.41f));
                 b2 = g * b1;
                 b3 = g * b2;
-                levelSuper = WaveBank::levelFor(superStep[5] * pitch);
+                levelSuper = WaveBank::levelFor(superStep[3] * pitch);
 
                 pitch = std::pow(2.0, 3.0 * pitchAmount * pitchEnv);
                 if (lfo2Target == 0)
@@ -413,9 +413,9 @@ public:
                         + oscillator(levelRight, phaseLeft2 + phaseMod)) * 0.40f * width };
 
             if (super > 0.0f)
-                for (size_t v = 0; v < 6; ++v)
+                for (size_t v = 0; v < 4; ++v)
                 {
-                    samples[v % 2] += (float)waveBank.read(1, levelSuper, superPhase[v]) * 0.30f * super;
+                    samples[v % 2] += (float)waveBank.read(1, levelSuper, superPhase[v]) * 0.37f * super;
                     superPhase[v] += superStep[v] * pitch;
                     superPhase[v] -= std::floor(superPhase[v]);
                 }
@@ -561,7 +561,7 @@ private:
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> smoothCutoff { 1800.0f };
     juce::SmoothedValue<float> smoothResonance, smoothDrive, smoothFold, smoothMix, smoothUnison, smoothLfo2;
     double lfo2Phase = 0.0, wobblePhase = 0.0;
-    std::array<double, 6> superPhase {};
+    std::array<double, 4> superPhase {};
     std::array<float, 2> filter2IC1 {}, filter2IC2 {};
     juce::ADSR envelope;
     double frequency = 110.0;
@@ -583,7 +583,7 @@ LOLAudioProcessor::LOLAudioProcessor()
     : AudioProcessor(BusesProperties().withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       parameters(*this, nullptr, "PARAMETERS", createParameterLayout())
 {
-    for (int voice = 0; voice < 16; ++voice)
+    for (int voice = 0; voice < 8; ++voice)
         synth.addVoice(new LOLVoice(*this));
 
     synth.addSound(new LOLSound());
@@ -687,10 +687,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout LOLAudioProcessor::createPar
 
 void LOLAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
-    // The voices run at twice the host rate to reduce aliasing from FM, drive and fold.
+    // Light on the CPU: voices run at the host rate (factor 0 = no oversampling).
+    // Factor 1 gives cleaner FM, drive and fold at about twice the voice cost.
     maxBlockSize = juce::jmax(1, samplesPerBlock);
     oversampling = std::make_unique<juce::dsp::Oversampling<float>>(
-        (size_t)juce::jmax(1, getTotalNumOutputChannels()), 1,
+        (size_t)juce::jmax(1, getTotalNumOutputChannels()), 0,
         juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
     oversampling->initProcessing((size_t)maxBlockSize);
     setLatencySamples(juce::roundToInt(oversampling->getLatencyInSamples()));
@@ -698,7 +699,7 @@ void LOLAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     arpMidi.ensureSize(8192);
     limiterGain = 1.0f;
     resetArpeggiator();
-    synth.setCurrentPlaybackSampleRate(sampleRate * 2.0);
+    synth.setCurrentPlaybackSampleRate(sampleRate);
 
     using Type = juce::dsp::LinkwitzRileyFilterType;
     const juce::dsp::ProcessSpec ottSpec { sampleRate, (juce::uint32)maxBlockSize,
@@ -1099,7 +1100,7 @@ void LOLAudioProcessor::renderSynth(juce::AudioBuffer<float>& buffer, juce::Midi
         for (const auto metadata : midi)
             if (metadata.samplePosition >= start && metadata.samplePosition < start + size)
                 oversampledMidi.addEvent(metadata.data, metadata.numBytes,
-                                         (metadata.samplePosition - start) * 2);
+                                         metadata.samplePosition - start);
 
         synth.renderNextBlock(view, oversampledMidi, 0, view.getNumSamples());
         oversampling->processSamplesDown(block);
