@@ -87,9 +87,18 @@ void LOLLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int width
     g.setGradientFill(juce::ColourGradient(juce::Colour(0xff1d3042), face.getTopLeft(),
                                           juce::Colour(0xff050a12), face.getBottomRight(), false));
     g.fillEllipse(face.reduced(2.0f));
-    g.setColour(juce::Colours::white.withAlpha(0.13f));
-    g.drawArc(face.reduced(2.5f), juce::MathConstants<float>::pi * 1.12f,
-              juce::MathConstants<float>::pi * 1.88f, true, 1.1f);
+    // JUCE Graphics has no drawArc(); draw the highlight as a stroked vector path.
+    {
+        const auto highlightBounds = face.reduced(2.5f);
+        juce::Path highlightArc;
+        highlightArc.addCentredArc(highlightBounds.getCentreX(), highlightBounds.getCentreY(),
+                                   highlightBounds.getWidth() * 0.5f,
+                                   highlightBounds.getHeight() * 0.5f, 0.0f,
+                                   juce::MathConstants<float>::pi * 1.12f,
+                                   juce::MathConstants<float>::pi * 1.88f, true);
+        g.setColour(juce::Colours::white.withAlpha(0.13f));
+        g.strokePath(highlightArc, juce::PathStrokeType(1.1f));
+    }
 
     const float pulse = 0.72f + 0.28f * std::sin((float)juce::Time::getMillisecondCounterHiRes() * 0.0045f);
     const juce::PathStrokeType stroke(4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
