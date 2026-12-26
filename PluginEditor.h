@@ -38,6 +38,7 @@ public:
     void drawRotarySlider(juce::Graphics&, int x, int y, int width, int height,
                           float position, float startAngle, float endAngle, juce::Slider&) override;
     void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
+    void drawButtonText(juce::Graphics&, juce::TextButton&, bool, bool) override;
     // Bold text everywhere.
     juce::Font getLabelFont(juce::Label&) override;
     juce::Font getTextButtonFont(juce::TextButton&, int buttonHeight) override;
@@ -108,6 +109,9 @@ private:
         bool isInCategory(int id, int cat) const;
         juce::StringArray favourites() const;
         int currentCategory = 0;
+        juce::Image background;
+        void renderWave();   // plays one note off screen and keeps its peaks
+        std::vector<juce::Range<float>> peaks;
         int getNumRows() override { return (int) ids.size(); }
         void paintListBoxItem(int, juce::Graphics&, int, int, bool) override;
         void selectedRowsChanged(int) override;
@@ -152,15 +156,13 @@ private:
 
     juce::Array<juce::File> userPresets;
     int page = 0, shownPresetId = -1;
-    bool presetExpanded = false;
     int generateType = 0;   // last choice in the type menu
     // Everything that does not move, drawn once and reused on every frame.
     juce::Image backdrop;
     int backdropPage = -1;
-    void drawGlassPanel(juce::Graphics&, juce::Rectangle<float>, const juce::String&);
     void drawBackdrop(juce::Graphics&);
     void drawPowerPictures(juce::Graphics&);
-    float uiScale = 1.0f;   // fixed 1:1 reference-layout scale
+    float uiScale = 0.8f;   // window size relative to the 1100 x 700 layout
     float lfoPhase = 0.0f;
     // Waveform animation
     std::array<float, 160> shownLine {};

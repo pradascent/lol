@@ -37,8 +37,11 @@ target_sources(LOL
 
 target_compile_features(LOL PRIVATE cxx_std_17)
 
+juce_add_binary_data(LOLAssets SOURCES presets_bg.png)
+
 target_link_libraries(LOL
     PRIVATE
+        LOLAssets
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC

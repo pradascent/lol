@@ -1,0 +1,28 @@
+
+name: Build LOL Synth
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Download source
+        uses: actions/checkout@v4
+
+      - name: Configure project
+        run: cmake -S . -B build -A x64
+
+      - name: Build LOL VST3
+        run: cmake --build build --config Release
+
+      - name: Upload VST3
+        uses: actions/upload-artifact@v4
+        with:
+          name: LOL-VST3
+          path: build/LOL_artefacts/Release/VST3/
