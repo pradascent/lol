@@ -3,10 +3,10 @@
 namespace
 {
 // Dark theme: "ink" is the text colour, "card" the dark surface.
-// LOL Black Glass / Acid Lime theme.
-const juce::Colour page_(0xff050706), card(0xff101510), ink(0xfff2ffe8), muted(0xff9eaa98),
-                   soft(0xff151d14), track(0xff293326), blue(0xffb7ff00), violet(0xff8dff00),
-                   pink(0xffd5ff32);
+// LOL Black Glass / Ice White high-glow theme.
+const juce::Colour page_(0xff05080d), card(0xff101722), ink(0xfff2f9ff), muted(0xff9eafc2),
+                   soft(0xff111d2a), track(0xff2b4054), blue(0xffe7f7ff), violet(0xff8bd8ff),
+                   pink(0xffb9e8ff);
 
 enum Unit { percent, hertz, seconds, cents, rate, ratio, semitones, plain };
 
@@ -49,7 +49,7 @@ LOLLookAndFeel::LOLLookAndFeel()
 {
     setColour(juce::ComboBox::backgroundColourId, soft);
     setColour(juce::ComboBox::textColourId, ink);
-    setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff52652d));
+    setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff58758e));
     setColour(juce::ComboBox::arrowColourId, muted);
     setColour(juce::PopupMenu::backgroundColourId, card);
     setColour(juce::PopupMenu::textColourId, ink);
@@ -78,20 +78,33 @@ void LOLLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int width
     const float radius = juce::jmin(area.getWidth(), area.getHeight()) * 0.5f - 3.0f;
     const float faceRadius = juce::jmax(1.0f, radius - 6.0f);
     const auto face = juce::Rectangle<float>(faceRadius * 2.0f, faceRadius * 2.0f).withCentre(centre);
-    g.setColour(juce::Colours::black.withAlpha(0.35f));
-    g.fillEllipse(face.translated(0.0f, 3.0f));
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff35452a), face.getTopLeft(),
-                                          juce::Colour(0xff10170e), face.getBottomRight(), false));
-    g.fillEllipse(face);
+    g.setColour(juce::Colours::black.withAlpha(0.62f));
+    g.fillEllipse(face.translated(0.0f, 4.0f));
+    // Brushed-metal rim and a deep glass dial face.
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff526b80), face.getTopLeft(),
+                                          juce::Colour(0xff080e17), face.getBottomRight(), false));
+    g.fillEllipse(face.expanded(1.4f));
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff1d3042), face.getTopLeft(),
+                                          juce::Colour(0xff050a12), face.getBottomRight(), false));
+    g.fillEllipse(face.reduced(2.0f));
+    g.setColour(juce::Colours::white.withAlpha(0.13f));
+    g.drawArc(face.reduced(2.5f), juce::MathConstants<float>::pi * 1.12f,
+              juce::MathConstants<float>::pi * 1.88f, true, 1.1f);
 
+    const float pulse = 0.72f + 0.28f * std::sin((float)juce::Time::getMillisecondCounterHiRes() * 0.0045f);
     const juce::PathStrokeType stroke(4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
     const float angle = startAngle + position * (endAngle - startAngle);
     juce::Path full, filled;
     full.addCentredArc(centre.x, centre.y, radius, radius, 0.0f, startAngle, endAngle, true);
     g.setColour(track);
     g.strokePath(full, stroke);
+    // Bright outer halo with a subtle breathing animation.
+    g.setColour(violet.withAlpha(0.17f * pulse));
+    g.strokePath(full, juce::PathStrokeType(9.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     filled.addCentredArc(centre.x, centre.y, radius, radius, 0.0f, startAngle,
                          juce::jmax(startAngle + 0.12f, angle), true);
+    g.setColour(violet.withAlpha(0.28f * pulse));
+    g.strokePath(filled, juce::PathStrokeType(8.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     g.setGradientFill(brand(centre.x - radius, centre.x + radius));
     g.strokePath(filled, stroke);
 
@@ -132,9 +145,9 @@ void LOLLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& butto
     g.fillPath(shadow);
 
     // Dark translucent glass body with a subtle vertical reflection.
-    juce::ColourGradient glass(juce::Colour(0xff34402d).withAlpha(active ? 0.96f : 0.88f),
+    juce::ColourGradient glass(juce::Colour(0xff30465b).withAlpha(active ? 0.96f : 0.88f),
                                0.0f, area.getY(),
-                               juce::Colour(0xff090e09).withAlpha(0.98f),
+                               juce::Colour(0xff080e17).withAlpha(0.98f),
                                0.0f, area.getBottom(), false);
     g.setGradientFill(glass);
     g.fillPath(shape);
@@ -160,7 +173,7 @@ void LOLLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& butto
                                                juce::Colours::white.withAlpha(0.0f), 0.0f, area.getCentreY(), false));
         g.fillRect(area);
     }
-    g.setColour(juce::Colour(0xffd9ff91).withAlpha(active ? 0.95f : 0.42f));
+    g.setColour(juce::Colour(0xffe6f7ff).withAlpha(active ? 0.95f : 0.42f));
     g.strokePath(shape, juce::PathStrokeType(active ? 1.8f : 1.0f));
     g.setColour(blue.withAlpha(active ? 0.72f : 0.22f));
     g.drawLine(area.getX() + 10.0f, area.getBottom() - 1.5f,
@@ -224,9 +237,9 @@ void LOLGraph::paint(juce::Graphics& g)
 
     const auto area = getLocalBounds().toFloat().reduced(12.0f);
     const auto frame = getLocalBounds().toFloat().reduced(1.0f);
-    g.setColour(juce::Colour(0xff080c08));
+    g.setColour(juce::Colour(0xff080f19));
     g.fillRoundedRectangle(frame, 8.0f);
-    g.setColour(juce::Colour(0xff1b2517));
+    g.setColour(juce::Colour(0xff20364a));
     for (float x = 34.0f; x < frame.getRight(); x += 34.0f) g.drawVerticalLine((int)x, 2.0f, frame.getBottom());
     for (float y = 27.0f; y < frame.getBottom(); y += 27.0f) g.drawHorizontalLine((int)y, 2.0f, frame.getRight());
 
@@ -888,6 +901,11 @@ void LOLAudioProcessorEditor::timerCallback()
                        juce::dontSendNotification);
 
     updateLockMarks();
+    ++tick;
+    for (auto& knob : knobs)
+        if (knob) knob->slider.repaint();
+    for (auto& macro : macros)
+        macro.repaint();
 
     const auto& state = audioProcessor.parameters.state;
     int id = (int)state.getProperty("presetIndex", -1) + 1;
@@ -1715,11 +1733,11 @@ void LOLAudioProcessorEditor::drawWaveform(juce::Graphics& g)
     frame.addRoundedRectangle(screen, 22.0f);
     g.reduceClipRegion(frame);
 
-    g.setColour(juce::Colour(0xff030603));
+    g.setColour(juce::Colour(0xff030811));
     g.fillRect(screen);
 
     // Silk lines: one bright line and many faint ones, all following the real output.
-    const juce::Colour mint(0xffb7ff00), sky(0xffd5ff32);
+    const juce::Colour mint(0xffe7f7ff), sky(0xff83d7ff);
     juce::ColourGradient silk(mint.withAlpha(0.0f), 50.0f, 0.0f, sky.withAlpha(0.0f), 1050.0f, 0.0f, false);
     silk.addColour(0.25, mint);
     silk.addColour(0.75, sky);
@@ -1768,17 +1786,17 @@ void LOLAudioProcessorEditor::drawGlassPanel(juce::Graphics& g, juce::Rectangle<
     g.setColour(juce::Colours::black.withAlpha(0.72f));
     g.fillRoundedRectangle(shadow, 16.0f);
 
-    juce::ColourGradient glass(juce::Colour(0xff202a1b).withAlpha(0.96f), area.getTopLeft(),
-                               juce::Colour(0xff080d08).withAlpha(0.98f), area.getBottomRight(), false);
+    juce::ColourGradient glass(juce::Colour(0xff25394d).withAlpha(0.96f), area.getTopLeft(),
+                               juce::Colour(0xff080e17).withAlpha(0.98f), area.getBottomRight(), false);
     g.setGradientFill(glass);
     g.fillRoundedRectangle(area, 16.0f);
 
     // Soft glass reflection across the upper edge.
     g.setColour(juce::Colours::white.withAlpha(0.055f));
     g.fillRoundedRectangle(area.withHeight(38.0f).reduced(1.5f), 14.0f);
-    g.setColour(juce::Colour(0xffb7ff00).withAlpha(0.40f));
+    g.setColour(juce::Colour(0xffdff4ff).withAlpha(0.40f));
     g.drawRoundedRectangle(area.reduced(0.7f), 16.0f, 1.1f);
-    g.setColour(juce::Colour(0xffdfff9a).withAlpha(0.16f));
+    g.setColour(juce::Colour(0xffb9e8ff).withAlpha(0.16f));
     g.drawLine(area.getX() + 18.0f, area.getY() + 2.0f,
                area.getRight() - 18.0f, area.getY() + 2.0f, 1.0f);
 
@@ -1944,7 +1962,7 @@ void LOLAudioProcessorEditor::paint(juce::Graphics& g)
     {
         auto box = [&g](juce::Rectangle<float> r, const juce::String& text)
         {
-            g.setColour(juce::Colour(0xff080d07));
+            g.setColour(juce::Colour(0xff080f19));
             g.fillRoundedRectangle(r, 7.0f);
             g.setColour(ink);
             g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
@@ -1968,7 +1986,7 @@ void LOLAudioProcessorEditor::paint(juce::Graphics& g)
     for (int i = 0; i < 4; ++i)
     {
         const juce::Rectangle<float> r(248.0f + (float)i * 232.0f, 626.0f, 68.0f, 28.0f);
-        g.setColour(juce::Colour(0xff080d07));
+        g.setColour(juce::Colour(0xff080f19));
         g.fillRoundedRectangle(r, 7.0f);
         g.setColour(ink);
         g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
