@@ -120,7 +120,9 @@ public:
         {
             envelope.setSampleRate(sampleRate);
             declickDecay = (float)std::exp(-1.0 / (0.003 * sampleRate));
-            for (auto* value : { &smoothResonance, &smoothDrive, &smoothFold, &smoothMix, &smoothUnison })
+            for (auto* value : { &smoothResonance, &smoothDrive, &smoothFold, &smoothMix, &smoothUnison,
+                                 &smoothOscALevel, &smoothOscBLevel, &smoothOscCLevel,
+                                 &smoothOscAPhase, &smoothOscBPhase, &smoothOscCPhase })
                 value->reset(sampleRate, 0.02);
             smoothCutoff.reset(sampleRate, 0.02);
             smoothLfo2.reset(sampleRate, 0.02);
@@ -163,6 +165,12 @@ public:
         smoothDrive.setCurrentAndTargetValue(load("DRIVE"));
         smoothFold.setCurrentAndTargetValue(load("FOLD"));
         smoothMix.setCurrentAndTargetValue(load("OSC_MIX"));
+        smoothOscALevel.setCurrentAndTargetValue(load("OSC_A_LEVEL"));
+        smoothOscBLevel.setCurrentAndTargetValue(load("OSC_B_LEVEL"));
+        smoothOscCLevel.setCurrentAndTargetValue(juce::jmax(load("OSC_C"), load("OSC_C_LEVEL")));
+        smoothOscAPhase.setCurrentAndTargetValue(load("OSC_A_PHASE") / 360.0f);
+        smoothOscBPhase.setCurrentAndTargetValue(load("OSC_B_PHASE") / 360.0f);
+        smoothOscCPhase.setCurrentAndTargetValue(load("OSC_C_PHASE") / 360.0f);
         smoothUnison.setCurrentAndTargetValue(load("UNISON")
                                              + (1.0f - load("UNISON")) * 0.8f * load("MACRO_WIDTH"));
         updateEnvelope();
@@ -226,6 +234,7 @@ public:
 
         const int shapeA = (int)parameters.getRawParameterValue("SHAPE_A")->load();
         const int shapeB = (int)parameters.getRawParameterValue("SHAPE_B")->load();
+        const int shapeC = (int)parameters.getRawParameterValue("SHAPE_C")->load();
 
         const float fmAmount = parameters.getRawParameterValue("FM")->load();
         const float subLevel = parameters.getRawParameterValue("SUB")->load();
@@ -239,11 +248,20 @@ public:
             updateEnvelope();
 
         // Movement is now a small musical detune in cents, not a 12% pitch jump.
+        const auto pitchRatio = [this](const char* osc)
+        {
+            const juce::String prefix = "OSC_" + juce::String(osc) + "_";
+            const float oct = parameters.getRawParameterValue(prefix + "OCT")->load();
+            const float semi = parameters.getRawParameterValue(prefix + "SEMI")->load();
+            const float fine = parameters.getRawParameterValue(prefix + "FINE")->load();
+            return std::pow(2.0, ((double)oct * 12.0 + (double)semi + (double)fine / 100.0) / 12.0);
+        };
+        // OSC B retains the original MOVEMENT detune as an additive modulation.
         const double detuneB = std::pow(2.0, (movement * 12.0) / 1200.0);
         const double detuneC = std::pow(2.0, oscCDetune / 1200.0);
-        const double incrementA = frequency * bend / sampleRate;
-        const double incrementB = frequency * bend * detuneB / sampleRate;
-        const double incrementC = frequency * bend * detuneC / sampleRate;
+        const double incrementA = frequency * bend * pitchRatio("A") / sampleRate;
+        const double incrementB = frequency * bend * pitchRatio("B") * detuneB / sampleRate;
+        const double incrementC = frequency * bend * pitchRatio("C") * detuneC / sampleRate;
         const double incrementSub = (frequency * bend * 0.5) / sampleRate;
 
         auto levelA = WaveBank::levelFor(incrementA);
@@ -263,6 +281,12 @@ public:
         smoothDrive.setTargetValue(load("DRIVE"));
         smoothFold.setTargetValue(load("FOLD"));
         smoothMix.setTargetValue(load("OSC_MIX"));
+        smoothOscALevel.setTargetValue(load("OSC_A_LEVEL"));
+        smoothOscBLevel.setTargetValue(load("OSC_B_LEVEL"));
+        smoothOscCLevel.setTargetValue(juce::jmax(load("OSC_C"), load("OSC_C_LEVEL")));
+        smoothOscAPhase.setTargetValue(load("OSC_A_PHASE") / 360.0f);
+        smoothOscBPhase.setTargetValue(load("OSC_B_PHASE") / 360.0f);
+        smoothOscCPhase.setTargetValue(load("OSC_C_PHASE") / 360.0f);
         smoothUnison.setTargetValue(unison);
 
         smoothLfo2.setTargetValue(load("LFO2_DEPTH"));
@@ -403,13 +427,26 @@ public:
             const float phaseMod = (float)std::sin(twoPi * phaseB) * fmAmount * 0.045f
                                  + (float)std::sin(twoPi * phaseFm) * fmDeep
                                        * (0.15f + 0.6f * filterEnv + 1.2f * lfoDepth * wob);
-            const float oscA = oscillator(levelA, phaseA + phaseMod);
-            const float oscB = waveBank.read(shapeB, levelB, phaseB);
-            const float oscC = waveBank.read(4, levelC, phaseC);
+            const float phaseOffsetA = smoothOscAPhase.getNextValue();
+            const float phaseOffsetB = smoothOscBPhase.getNextValue();
+            const float phaseOffsetC = smoothOscCPhase.getNextValue();
+            const float oscA = oscillator(levelA, phaseA + phaseOffsetA + phaseMod);
+            const float oscB = waveBank.read(shapeB, levelB, phaseB + phaseOffsetB);
+            const float oscC = waveBank.read(shapeC, levelC, phaseC + phaseOffsetC);
             const float sub = (float)std::sin(twoPi * phaseSub);
 
-            float main = oscA * (1.0f - oscMix) + oscB * oscMix;
-            main = main * (1.0f - oscCLevel * 0.30f) + oscC * oscCLevel * 0.30f;
+            // Preserve OSC_MIX as the A/B blend control. New per-oscillator
+            // levels then set the balance; a smoothed L1 safety gain prevents
+            // correlated peaks from growing unchecked without changing ratios.
+            const float levelAUser = smoothOscALevel.getNextValue();
+            const float levelBUser = smoothOscBLevel.getNextValue();
+            const float levelCUser = smoothOscCLevel.getNextValue();
+            const float gainA = (1.0f - oscMix) * levelAUser;
+            const float gainB = oscMix * levelBUser;
+            const float gainC = levelCUser;
+            const float sumGain = gainA + gainB + gainC;
+            const float smartGain = sumGain > 1.0f ? 1.0f / sumGain : 1.0f;
+            const float main = (oscA * gainA + oscB * gainB + oscC * gainC) * smartGain;
 
             // Sub stays tucked under the note instead of swallowing the melody.
             const float noise = (noiseSource.nextFloat() * 2.0f - 1.0f) * noiseLevel * 0.6f * juce::MathConstants<float>::sqrt2;
@@ -579,6 +616,8 @@ private:
     double phaseLeft2 = 0.0, phaseRight2 = 0.0;
     juce::SmoothedValue<float, juce::ValueSmoothingTypes::Multiplicative> smoothCutoff { 1800.0f };
     juce::SmoothedValue<float> smoothResonance, smoothDrive, smoothFold, smoothMix, smoothUnison, smoothLfo2;
+    juce::SmoothedValue<float> smoothOscALevel, smoothOscBLevel, smoothOscCLevel;
+    juce::SmoothedValue<float> smoothOscAPhase, smoothOscBPhase, smoothOscCPhase;
     double lfo2Phase = 0.0, wobblePhase = 0.0;
     std::array<double, 4> superPhase {};
     std::array<float, 2> filter2IC1 {}, filter2IC2 {};
@@ -628,6 +667,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout LOLAudioProcessor::createPar
         juce::StringArray{ "Sine", "Saw", "Square", "Triangle", "Bright" }, 1));
     layout.push_back(std::make_unique<Choice>("SHAPE_B", "OSC B Shape",
         juce::StringArray{ "Sine", "Saw", "Square", "Triangle", "Bright" }, 0));
+    // New independent oscillator controls. Legacy IDs below remain intact so
+    // existing sessions and automation continue to load unchanged.
+    const juce::StringArray waveChoices { "Sine", "Saw", "Square", "Triangle", "Bright" };
+    layout.push_back(std::make_unique<Choice>("SHAPE_C", "OSC C Shape", waveChoices, 4));
+    for (const auto& osc : { juce::String("A"), juce::String("B"), juce::String("C") })
+    {
+        layout.push_back(std::make_unique<Float>("OSC_" + osc + "_LEVEL", "OSC " + osc + " Level", 0.0f, 1.0f, osc == "C" ? 0.0f : 1.0f));
+        layout.push_back(std::make_unique<Float>("OSC_" + osc + "_OCT", "OSC " + osc + " Octave", -3.0f, 3.0f, 0.0f));
+        layout.push_back(std::make_unique<Float>("OSC_" + osc + "_SEMI", "OSC " + osc + " Semitone", -12.0f, 12.0f, 0.0f));
+        layout.push_back(std::make_unique<Float>("OSC_" + osc + "_FINE", "OSC " + osc + " Fine Tune", -100.0f, 100.0f, 0.0f));
+        layout.push_back(std::make_unique<Float>("OSC_" + osc + "_PHASE", "OSC " + osc + " Phase", 0.0f, 360.0f, 0.0f));
+    }
 
     layout.push_back(std::make_unique<Float>("OSC_MIX", "OSC Mix", 0.0f, 1.0f, 0.18f));
     layout.push_back(std::make_unique<Float>("FM", "FM Amount", 0.0f, 1.0f, 0.02f));

@@ -132,11 +132,11 @@ private:
     std::array<juce::Label, 4> macroLabels;
     LOLGraph timbreGraph, filterGraph, envelopeGraph;
 
-    juce::ComboBox shapeA, shapeB, presetBox, lfo2Target, arpMode, arpRate, arpOctaves, distType, slope;
+    juce::ComboBox shapeA, shapeB, shapeC, presetBox, lfo2Target, arpMode, arpRate, arpOctaves, distType, slope;
     juce::TextButton syncButton;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> syncAttachment;
     std::vector<juce::RangedAudioParameter*> heldGestures;   // open while a macro is dragged
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAAttachment, shapeBAttachment, lfo2Attachment,
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAAttachment, shapeBAttachment, shapeCAttachment, lfo2Attachment,
         arpModeAttachment, arpRateAttachment, arpOctavesAttachment,
         distTypeAttachment, slopeAttachment;
     juce::TextButton generateButton, typeButton, saveButton, previousButton, nextButton;

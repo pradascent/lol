@@ -380,7 +380,10 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
     addKnob("FENV", "Filter Env", percent, 1, { 710, 390, 110, 140 });
     addKnob("PITCH_ENV", "Pitch Env", percent, 1, { 825, 390, 110, 140 });
     addKnob("MOVEMENT", "Movement", percent, 1, { 940, 390, 110, 140 });
-    // FX page
+    // FX page: independent oscillator trims (the original OSC Mix remains the A/B blend).
+    addKnob("OSC_A_LEVEL", "OSC A Level", percent, 2, { 52, 220, 92, 112 });
+    addKnob("OSC_B_LEVEL", "OSC B Level", percent, 2, { 158, 220, 92, 112 });
+    addKnob("OSC_C_LEVEL", "OSC C Level", percent, 2, { 264, 220, 92, 112 });
     addKnob("DRIVE", "Drive", percent, 2, { 56, 372, 140, 150 });
     addKnob("FOLD", "Fold", percent, 2, { 220, 372, 140, 150 });
     addKnob("FM_DEEP", "Deep FM", percent, 2, { 412, 390, 74, 120 });
@@ -444,12 +447,15 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
 
     shapeA.addItemList({ "Sine", "Saw", "Square", "Triangle", "Bright" }, 1);
     shapeB.addItemList({ "Sine", "Saw", "Square", "Triangle", "Bright" }, 1);
-    for (auto* combo : { &shapeA, &shapeB, &presetBox })
+    shapeC.addItemList({ "Sine", "Saw", "Square", "Triangle", "Bright" }, 1);
+    for (auto* combo : { &shapeA, &shapeB, &shapeC, &presetBox })
         addAndMakeVisible(*combo);
     shapeAAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         audioProcessor.parameters, "SHAPE_A", shapeA);
     shapeBAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         audioProcessor.parameters, "SHAPE_B", shapeB);
+    shapeCAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
+        audioProcessor.parameters, "SHAPE_C", shapeC);
 
     lfo2Target.addItemList({ "Pitch", "Volume", "Fold", "OSC Mix", "Morph" }, 1);
     addChildComponent(lfo2Target);
@@ -689,6 +695,7 @@ void LOLAudioProcessorEditor::showPage(int newPage)
     }
     for (auto* graph : { &timbreGraph, &filterGraph, &envelopeGraph })
         graph->setVisible(page == 0);
+    shapeC.setVisible(page == 0);
     for (auto& button : filterButtons)
         button.setVisible(page == 0);
     randomFilterButton.setVisible(page == 0);
@@ -1965,6 +1972,7 @@ void LOLAudioProcessorEditor::resized()
     typeButton.setBounds(1006, 18, 80, 38);
     shapeA.setBounds(68, 142, 156, 36);
     shapeB.setBounds(278, 142, 156, 36);
+    shapeC.setBounds(488, 126, 156, 36);
     timbreGraph.setBounds(474, 168, 584, 164);
     filterGraph.setBounds(40, 404, 548, 140);
     randomFilterButton.setBounds(496, 365, 90, 30);
