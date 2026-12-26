@@ -152,6 +152,7 @@ private:
 
     juce::Array<juce::File> userPresets;
     int page = 0, shownPresetId = -1;
+    bool presetExpanded = false;
     int generateType = 0;   // last choice in the type menu
     // Everything that does not move, drawn once and reused on every frame.
     juce::Image backdrop;
@@ -159,7 +160,7 @@ private:
     void drawGlassPanel(juce::Graphics&, juce::Rectangle<float>, const juce::String&);
     void drawBackdrop(juce::Graphics&);
     void drawPowerPictures(juce::Graphics&);
-    float uiScale = 0.8f;   // window size relative to the 1100 x 700 layout
+    float uiScale = 1.0f;   // fixed 1:1 reference-layout scale
     float lfoPhase = 0.0f;
     // Waveform animation
     std::array<float, 160> shownLine {};

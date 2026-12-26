@@ -413,19 +413,10 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
     addKnob("FENV", "Filter Env", percent, 1, { 710, 390, 110, 140 });
     addKnob("PITCH_ENV", "Pitch Env", percent, 1, { 825, 390, 110, 140 });
     addKnob("MOVEMENT", "Movement", percent, 1, { 940, 390, 110, 140 });
-    // FX page: independent oscillator trims (the original OSC Mix remains the A/B blend).
-    addKnob("OSC_A_LEVEL", "OSC A Level", percent, 2, { 52, 220, 92, 112 });
-    addKnob("OSC_B_LEVEL", "OSC B Level", percent, 2, { 158, 220, 92, 112 });
-    addKnob("OSC_C_LEVEL", "OSC C Level", percent, 2, { 264, 220, 92, 112 });
-    addKnob("DRIVE", "Drive", percent, 2, { 56, 372, 140, 150 });
-    addKnob("FOLD", "Fold", percent, 2, { 220, 372, 140, 150 });
-    addKnob("FM_DEEP", "Deep FM", percent, 2, { 412, 390, 74, 120 });
-    addKnob("FM_RATIO", "Ratio", ratio, 2, { 485, 390, 74, 120 });
-    addKnob("OSC_C", "Osc C", percent, 2, { 558, 390, 74, 120 });
-    addKnob("DETUNE", "Detune", cents, 2, { 631, 390, 74, 120 });
-    addKnob("CHORUS", "Chorus", percent, 2, { 736, 390, 100, 130 });
-    addKnob("DELAY", "Delay", percent, 2, { 845, 390, 100, 130 });
-    addKnob("REVERB", "Reverb", percent, 2, { 954, 390, 100, 130 });
+    // FX page: only the three main effect controls are shown.
+    addKnob("CHORUS", "Chorus", percent, 2, { 190, 218, 180, 176 });
+    addKnob("DELAY", "Delay", percent, 2, { 460, 218, 180, 176 });
+    addKnob("REVERB", "Reverb", percent, 2, { 730, 218, 180, 176 });
 
     // Sample page
     addKnob("SUPER", "Supersaw", percent, 3, { 60, 424, 130, 120 });
@@ -622,14 +613,13 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
     syncAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(
         audioProcessor.parameters, "SYNC", syncButton);
 
-    // The layout stays in 1100 x 700 coordinates and is drawn scaled.
-    // Everything is drawn as vectors, so it stays sharp at any window size.
-    const float saved = juce::jlimit(0.7f, 2.0f,
-        (float)audioProcessor.parameters.state.getProperty("uiScale", 0.8f));
-    setResizable(true, true);
-    getConstrainer()->setFixedAspectRatio(1100.0 / 700.0);
-    setResizeLimits(770, 490, 2200, 1400);
-    setSize(juce::roundToInt(1100 * saved), juce::roundToInt(700 * saved));
+    // Fixed native layout size: no host-side resizing and no fractional scaling.
+    // The interface is drawn with JUCE vector primitives at its reference resolution.
+    setResizable(false, false);
+    setWantsKeyboardFocus(false);
+    setMouseClickGrabsKeyboardFocus(false);
+    uiScale = 1.0f;
+    setSize(1100, 700);
     browser = std::make_unique<Browser>(*this);
     addChildComponent(*browser);
     browser->setBounds(28, 126, 1044, 560);
@@ -720,11 +710,21 @@ void LOLAudioProcessorEditor::mouseUp(const juce::MouseEvent& event)
 
 void LOLAudioProcessorEditor::showPage(int newPage)
 {
+    // Presets use the same full, fixed editor area; opening the page never
+    // changes the plugin window dimensions.
+    presetExpanded = (newPage == 4);
+
     page = newPage;
     for (auto& knob : knobs)
     {
-        knob->slider.setVisible(knob->page == page);
-        knob->label.setVisible(knob->page == page);
+        bool visible = (knob->page == page);
+        if (page == 2)
+        {
+            const auto id = knob->slider.getProperties()["parameterID"].toString();
+            visible = id == "CHORUS" || id == "DELAY" || id == "REVERB";
+        }
+        knob->slider.setVisible(visible);
+        knob->label.setVisible(visible);
     }
     for (auto* graph : { &timbreGraph, &filterGraph, &envelopeGraph })
         graph->setVisible(page == 0);
@@ -1807,7 +1807,8 @@ void LOLAudioProcessorEditor::drawBackdrop(juce::Graphics& g)
         drawGlassPanel(g, { (float)x, (float)y, (float)w, (float)h }, juce::String::fromUTF8(title));
     };
 
-    panel(28, 564, 1044, 120, "");
+    if (page != 2 && page != 4)
+        panel(28, 564, 1044, 120, "");
 
     if (page == 0)
     {
@@ -1826,6 +1827,10 @@ void LOLAudioProcessorEditor::drawBackdrop(juce::Graphics& g)
         panel(28, 322, 330, 226, "Filter LFO");
         panel(376, 322, 312, 226, "LFO 2");
         panel(706, 322, 366, 226, "Motion");
+    }
+    else if (page == 2)
+    {
+        panel(110, 150, 880, 360, "FX");
     }
     else if (page == 3)
     {
@@ -1990,8 +1995,8 @@ void LOLAudioProcessorEditor::paint(juce::Graphics& g)
 
 void LOLAudioProcessorEditor::resized()
 {
-    uiScale = (float)getWidth() / 1100.0f;
-    audioProcessor.parameters.state.setProperty("uiScale", uiScale, nullptr);
+    // Keep coordinates at 1:1 with the vector layout to avoid resampling blur.
+    uiScale = 1.0f;
     for (auto* child : getChildren())
         if (child != saveWindow.get() && dynamic_cast<juce::ResizableCornerComponent*>(child) == nullptr)
             child->setTransform(juce::AffineTransform::scale(uiScale));
