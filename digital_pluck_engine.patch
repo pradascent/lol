@@ -1,0 +1,168 @@
+diff --git a/PluginProcessor.cpp b/PluginProcessor.cpp
+index 6902977..0000000 100644
+--- a/PluginProcessor.cpp
++++ b/PluginProcessor.cpp
+@@ -152,6 +152,7 @@ public:
+             : (double)load("SMP_START") * (double)(sample->audio.getNumSamples() - 1);
+         filterEnv = 1.0f;
+         pitchEnv = 1.0f;
++        pluckEnvelope = 1.0f;
+         phaseFm = 0.0;
+         filterIC1 = {}; filterIC2 = {};
+         formIC1 = {}; formIC2 = {};
+@@ -316,7 +317,12 @@ public:
+         const float noiseLevel = parameters.getRawParameterValue("NOISE")->load();
+         const float pitchAmount = parameters.getRawParameterValue("PITCH_ENV")->load();
++        const float pluckAmount = parameters.getRawParameterValue("PLUCK")->load();
+         const int filterType = (int)parameters.getRawParameterValue("FILTER_TYPE")->load();
+ 
+         // Pitch envelope: starts up to three octaves high and falls quickly.
+         const float pitchEnvDecay = (float)std::exp(-1.0 / (0.035 * sampleRate));
++        // A separate transient envelope gives plucks a controllable FM bite.
++        // Its time follows the patch decay, but remains much shorter than the amp tail.
++        const float pluckDecaySeconds = 0.018f + 0.22f * load("DECAY");
++        const float pluckEnvDecay = (float)std::exp(-1.0 / (pluckDecaySeconds * sampleRate));
+         double pitch = 1.0;
+@@ -413,7 +417,7 @@ public:
+                 b2 = g * b1;
+                 b3 = g * b2;
+                 levelSuper = WaveBank::levelFor(superStep[3] * pitch);
+ 
+-                pitch = std::pow(2.0, 3.0 * pitchAmount * pitchEnv);
++                pitch = std::pow(2.0, 3.0 * pitchAmount * pitchEnv + 0.30f * pluckAmount * pluckEnvelope);
+                 if (lfo2Target == 0)
+                     pitch *= std::pow(2.0, 2.0 * lfo2Depth * lfo2 / 12.0);   // up to 2 semitones
+@@ -423,7 +427,8 @@ public:
+             }
+ 
+             // FM is deliberately subtle at low settings. It is not always-on.
++            const float pluckTransient = pluckAmount * pluckEnvelope;
+             const float wob = 0.5f + 0.5f * (float)std::sin(twoPi * lfoPhase);
+             const float phaseMod = (float)std::sin(twoPi * phaseB) * fmAmount * 0.045f
+                                  + (float)std::sin(twoPi * phaseFm) * fmDeep
+-                                       * (0.15f + 0.6f * filterEnv + 1.2f * lfoDepth * wob);
++                                       * (0.15f + 0.6f * filterEnv + 0.95f * pluckTransient + 1.2f * lfoDepth * wob);
+@@ -448,12 +453,20 @@ public:
+             const float smartGain = sumGain > 1.0f ? 1.0f / sumGain : 1.0f;
+             const float main = (oscA * gainA + oscB * gainB + oscC * gainC) * smartGain;
+ 
+-            // Sub stays tucked under the note instead of swallowing the melody.
+-            const float noise = (noiseSource.nextFloat() * 2.0f - 1.0f) * noiseLevel * 0.6f * juce::MathConstants<float>::sqrt2;
+-            const float centre = main * 0.88f * (1.0f - 0.35f * width) + sub * subLevel * 0.22f + noise;
+-            // Four detuned copies, two per side.
++            // Sub stays tucked under the note. A tiny transient noise lift adds
++            // pick/hammer definition only when the patch asks for it.
++            const float noise = (noiseSource.nextFloat() * 2.0f - 1.0f) * noiseLevel
++                              * 0.6f * juce::MathConstants<float>::sqrt2
++                              * (1.0f + 0.65f * pluckTransient);
++            const float centre = main * 0.88f + sub * subLevel * 0.22f + noise;
++            // Four detuned copies, two per side. Equal-power compensation keeps
++            // the perceived level stable as Unison is widened.
++            const float unisonVoiceGain = 0.40f * width;
++            const float unisonNorm = 1.0f / std::sqrt(1.0f + 2.0f * unisonVoiceGain * unisonVoiceGain);
+             std::array<float, 2> samples {
+                 centre + (oscillator(levelRight, phaseLeft + phaseMod)
+-                        + oscillator(levelRight, phaseRight2 + phaseMod)) * 0.40f * width,
++                        + oscillator(levelRight, phaseRight2 + phaseMod)) * unisonVoiceGain,
+                 centre + (oscillator(levelRight, phaseRight + phaseMod)
+-                        + oscillator(levelRight, phaseLeft2 + phaseMod)) * 0.40f * width };
++                        + oscillator(levelRight, phaseLeft2 + phaseMod)) * unisonVoiceGain };
++            samples[0] *= unisonNorm;
++            samples[1] *= unisonNorm;
+@@ -565,5 +573,6 @@ public:
+                 left[startSample + i] += 0.5f * (lastSample[0] + lastSample[1]);
+ 
+             filterEnv *= filterEnvDecay;
++            pluckEnvelope *= pluckEnvDecay;
+             pitchEnv *= pitchEnvDecay;
+             lfoPhase += lfoIncrement;
+@@ -629,5 +638,5 @@ private:
+     std::array<float, 2> filterIC1 {}, filterIC2 {};
+     double phaseLeft = 0.0, phaseRight = 0.0, lfoPhase = 0.0;
+-    float filterEnv = 0.0f, pitchEnv = 0.0f;
++    float filterEnv = 0.0f, pitchEnv = 0.0f, pluckEnvelope = 0.0f;
+     double phaseFm = 0.0;
+     juce::Random noiseSource;
+@@ -710,5 +719,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout LOLAudioProcessor::createParameterLayout()
+     layout.push_back(std::make_unique<Float>("FM_RATIO", "FM Ratio", 0.5f, 14.0f, 1.0f));
+     layout.push_back(std::make_unique<Float>("NOISE", "Noise", 0.0f, 1.0f, 0.0f));
+     layout.push_back(std::make_unique<Float>("PITCH_ENV", "Pitch Envelope", 0.0f, 1.0f, 0.0f));
++    layout.push_back(std::make_unique<Float>("PLUCK", "Pluck Transient", 0.0f, 1.0f, 0.0f));
+     layout.push_back(std::make_unique<Choice>("FILTER_TYPE", "Filter Type",
+         juce::StringArray{ "Low-pass", "Band-pass", "High-pass", "Notch", "Formant" }, 0));
+@@ -1235,4 +1245,5 @@ void LOLAudioProcessor::randomize(const std::function<void(const char*, float)>& setFloat)
+     setFloat("FM_RATIO", 1.0f);
+     setFloat("NOISE", 0.0f);
+     setFloat("PITCH_ENV", 0.0f);
++    setFloat("PLUCK", 0.0f);
+     setFloat("FILTER_TYPE", 0.0f);
+@@ -1268,4 +1279,5 @@ void LOLAudioProcessor::randomize(const std::function<void(const char*, float)>& setFloat)
+             setFloat("SUSTAIN", range(0.0f, 0.12f));
+             setFloat("DECAY", range(0.15f, 0.55f));
+             setFloat("PITCH_ENV", range(0.0f, 0.2f));
++            setFloat("PLUCK", range(0.55f, 0.95f));
+             break;
+@@ -1306,8 +1318,9 @@ void LOLAudioProcessor::mutate(int strength)
+         { "SUB",      0.08f, 0.0f, 0.6f },
+         { "FENV",     0.10f, 0.0f, 0.7f },
+         { "CHORUS",   0.15f, 0.0f, 0.7f },
+         { "DELAY",    0.08f, 0.0f, 0.4f },
+-        { "REVERB",   0.08f, 0.0f, 0.4f } };
++        { "REVERB",   0.08f, 0.0f, 0.4f },
++        { "PLUCK",    0.12f, 0.0f, 1.0f } };
+ 
+     std::vector<Target> candidates;
+     for (const auto& target : targets)
+diff --git a/PluginEditor.cpp b/PluginEditor.cpp
+index 46f47c2..0000000 100644
+--- a/PluginEditor.cpp
++++ b/PluginEditor.cpp
+@@ -40,4 +40,5 @@ const char* const presetNames[] = {
+     "Neuro Bass", "Yoi Bass", "Donk", "House Bass", "Hyper Saw", "Retro Lead", "Scream Lead", "Whistle", "Future Pluck", "Music Box", "Kalimba", "Synthwave Keys", "Dark Pad", "Choir", "Shimmer", "Riser", "UFO", "Rain",
+     "Neon Supersaw", "OTT Pluck", "Morph Pad", "Crush Lead", "Screamer", "Wide Brass", "Fat Reese", "Acid 24", "OTT Wobble", "Fold Growl", "Morph Keys", "Super Stab",
+     "Bounce Lead", "Game Pluck", "Dream Bells", "Detuned Flute", "Space Pad", "Candy Keys", "Whine Lead", "Bounce 808",
+-    "Rage Lead", "Dark Stab", "Crushed Square", "Vamp Organ", "Siren Lead", "Ice Bells", "Hard Pad", "Blown 808" };
++    "Rage Lead", "Dark Stab", "Crushed Square", "Vamp Organ", "Siren Lead", "Ice Bells", "Hard Pad", "Blown 808",
++    "Glass Drop", "Bubble Keys", "Neon Mallet", "Prism Pluck", "Soft Digital", "Arcade Drop", "Crystal Bells", "Candy Pluck" };
+@@ -850,3 +852,4 @@ void LOLAudioProcessorEditor::refreshPresets()
+         { "Rage (F1lthy style)", { 65, 66, 67, 68, 69, 70, 71, 72 } },
+         { "Bounce (Pierre style)", { 57, 58, 59, 60, 61, 62, 63, 64 } },
++        { "Digital Plucks", { 73, 74, 75, 76, 77, 78, 79, 80 } },
+         { "New", { 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56 } },
+@@ -1154,4 +1157,4 @@ void LOLAudioProcessorEditor::loadPreset(int presetIndex)
+                 { "ATTACK", 0.002f }, { "DECAY", 0.5f }, { "SUSTAIN", 0.7f }, { "RELEASE", 0.2f },
+                 { "OSC_C", 0 }, { "DETUNE", 0 }, { "REVERB", 0.08f }, { "UNISON", 0 }, { "FENV", 0 },
+                 { "LFO", 0 }, { "LFO_RATE", 3 }, { "FM_DEEP", 0 }, { "FM_RATIO", 1 }, { "NOISE", 0 },
+-                { "PITCH_ENV", 0 }, { "FILTER_TYPE", 0 }, { "CHORUS", 0 }, { "DELAY", 0 } });
++                { "PITCH_ENV", 0 }, { "PLUCK", 0 }, { "FILTER_TYPE", 0 }, { "CHORUS", 0 }, { "DELAY", 0 } });
+@@ -1251,2 +1254,10 @@ void LOLAudioProcessorEditor::loadPreset(int presetIndex)
+             case 72: apply({ { "SHAPE_A", 0.00f }, { "SUB", 0.70f }, { "PITCH_ENV", 0.15f }, { "DRIVE", 0.80f }, { "DIST", 0.55f }, { "DIST_TYPE", 1.00f }, { "CUTOFF", 2500.00f }, { "DECAY", 2.00f }, { "SUSTAIN", 0.50f }, { "RELEASE", 0.20f }, { "REVERB", 0.00f } }); break;   // Blown 808
++            case 73: apply({ { "SHAPE_A", 0.0f }, { "SHAPE_B", 4.0f }, { "OSC_MIX", 0.18f }, { "FM_DEEP", 0.24f }, { "FM_RATIO", 5.0f }, { "PLUCK", 0.95f }, { "PITCH_ENV", 0.025f }, { "CUTOFF", 16000.0f }, { "DECAY", 0.32f }, { "SUSTAIN", 0.0f }, { "RELEASE", 0.42f }, { "DELAY", 0.22f }, { "REVERB", 0.18f } }); break; // Glass Drop
++            case 74: apply({ { "SHAPE_A", 0.0f }, { "SHAPE_B", 3.0f }, { "OSC_MIX", 0.20f }, { "FM_DEEP", 0.12f }, { "FM_RATIO", 1.5f }, { "PLUCK", 0.62f }, { "CUTOFF", 12000.0f }, { "DECAY", 0.68f }, { "SUSTAIN", 0.12f }, { "RELEASE", 0.60f }, { "CHORUS", 0.08f }, { "DELAY", 0.15f }, { "REVERB", 0.18f } }); break; // Bubble Keys
++            case 75: apply({ { "SHAPE_A", 3.0f }, { "SHAPE_B", 4.0f }, { "OSC_MIX", 0.18f }, { "FM_DEEP", 0.42f }, { "FM_RATIO", 3.5f }, { "PLUCK", 1.0f }, { "PITCH_ENV", 0.06f }, { "FENV", 0.60f }, { "CUTOFF", 8500.0f }, { "DECAY", 0.24f }, { "SUSTAIN", 0.0f }, { "RELEASE", 0.26f }, { "DELAY", 0.28f }, { "REVERB", 0.12f } }); break; // Neon Mallet
++            case 76: apply({ { "SHAPE_A", 0.0f }, { "SHAPE_B", 4.0f }, { "OSC_MIX", 0.24f }, { "FM_DEEP", 0.30f }, { "FM_RATIO", 7.0f }, { "PLUCK", 0.82f }, { "PITCH_ENV", 0.025f }, { "CUTOFF", 14500.0f }, { "DECAY", 0.55f }, { "SUSTAIN", 0.05f }, { "RELEASE", 0.80f }, { "DELAY", 0.32f }, { "REVERB", 0.30f } }); break; // Prism Pluck
++            case 77: apply({ { "SHAPE_A", 0.0f }, { "SHAPE_B", 3.0f }, { "OSC_MIX", 0.12f }, { "FM_DEEP", 0.08f }, { "FM_RATIO", 2.0f }, { "PLUCK", 0.42f }, { "CUTOFF", 12500.0f }, { "DECAY", 0.85f }, { "SUSTAIN", 0.14f }, { "RELEASE", 0.70f }, { "CHORUS", 0.12f }, { "REVERB", 0.20f } }); break; // Soft Digital
++            case 78: apply({ { "SHAPE_A", 2.0f }, { "SHAPE_B", 4.0f }, { "OSC_MIX", 0.25f }, { "FM_DEEP", 0.18f }, { "FM_RATIO", 5.5f }, { "PLUCK", 0.90f }, { "PITCH_ENV", 0.08f }, { "CUTOFF", 11000.0f }, { "DECAY", 0.18f }, { "SUSTAIN", 0.0f }, { "RELEASE", 0.22f }, { "DELAY", 0.42f }, { "REVERB", 0.10f } }); break; // Arcade Drop
++            case 79: apply({ { "SHAPE_A", 0.0f }, { "SHAPE_B", 4.0f }, { "OSC_MIX", 0.18f }, { "FM_DEEP", 0.40f }, { "FM_RATIO", 2.5f }, { "PLUCK", 0.75f }, { "CUTOFF", 15000.0f }, { "DECAY", 1.30f }, { "SUSTAIN", 0.0f }, { "RELEASE", 1.00f }, { "CHORUS", 0.20f }, { "DELAY", 0.28f }, { "REVERB", 0.40f } }); break; // Crystal Bells
++            case 80: apply({ { "SHAPE_A", 3.0f }, { "SHAPE_B", 2.0f }, { "OSC_MIX", 0.28f }, { "FM_DEEP", 0.20f }, { "FM_RATIO", 4.0f }, { "PLUCK", 0.70f }, { "CUTOFF", 9000.0f }, { "DECAY", 0.45f }, { "SUSTAIN", 0.08f }, { "RELEASE", 0.42f }, { "DELAY", 0.25f }, { "REVERB", 0.20f } }); break; // Candy Pluck
+             default: break;
+@@ -1257,3 +1268,3 @@ void LOLAudioProcessorEditor::loadPreset(int presetIndex)
+     // Older presets do not use the newer sources and effects.
+     setParameter("FM_DEEP", 0.0f); setParameter("FM_RATIO", 1.0f); setParameter("NOISE", 0.0f);
+-    setParameter("PITCH_ENV", 0.0f); setParameter("FILTER_TYPE", 0.0f);
++    setParameter("PITCH_ENV", 0.0f); setParameter("PLUCK", 0.0f); setParameter("FILTER_TYPE", 0.0f);
+@@ -1579,5 +1590,8 @@ void LOLAudioProcessorEditor::generate(int type)
+     // Most "Random" sounds start from one of the styles; the rest are completely free.
+     if (type == 0 && random.nextInt(3) != 0)
+         type = 1 + random.nextInt(8);
+ 
++    if (type != 0 && type != 5)
++        setParameter("PLUCK", 0.0f);
++
+     if (type == 0)
+@@ -1683,4 +1694,5 @@ void LOLAudioProcessorEditor::generate(int type)
+         case 5: // Pluck
+             set("CUTOFF", 400.0f, 1800.0f); set("FENV", 0.45f, 0.8f); set("DECAY", 0.2f, 0.7f);
+             set("SUSTAIN", 0.0f, 0.1f); set("RELEASE", 0.15f, 0.5f); set("DELAY", 0.0f, 0.35f);
++            set("PLUCK", 0.55f, 0.95f); set("FM_DEEP", 0.08f, 0.35f); set("FM_RATIO", 1.5f, 6.0f);
+             break;
