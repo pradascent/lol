@@ -39,6 +39,8 @@ public:
                           float position, float startAngle, float endAngle, juce::Slider&) override;
     void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
     void drawButtonText(juce::Graphics&, juce::TextButton&, bool, bool) override;
+    juce::Typeface::Ptr getTypefaceForFont(const juce::Font&) override;
+    juce::Typeface::Ptr medium, semibold;
     // Bold text everywhere.
     juce::Font getLabelFont(juce::Label&) override;
     juce::Font getTextButtonFont(juce::TextButton&, int buttonHeight) override;
@@ -52,6 +54,8 @@ class LOLGraph final : public juce::Component
 public:
     enum class Type { timbre, filter, envelope };
     LOLGraph(LOLAudioProcessor&, Type);
+    const std::vector<juce::Range<float>>* peaks = nullptr;   // the preset's real sound
+    float phase = 0.0f;                                        // playhead, 0..1
 
     std::function<void()> onEdit;
     void paint(juce::Graphics&) override;
@@ -78,6 +82,9 @@ public:
     explicit LOLAudioProcessorEditor(LOLAudioProcessor&);
     ~LOLAudioProcessorEditor() override;
 
+    void paintSound(juce::Graphics&);
+    std::vector<juce::Range<float>> wavePeaks;
+    float waveKey = -1.0f;
     void paint(juce::Graphics&) override;
     void resized() override;
     void generate(int type);   // 0 = fully random
