@@ -2134,6 +2134,20 @@ void LOLAudioProcessorEditor::drawBackdrop(juce::Graphics& g)
 {
     g.fillAll(juce::Colour(0xff05040d));
     g.addTransform(juce::AffineTransform::scale(uiScale));
+
+    // One shared visual shell for every page. The Sound artwork is the master
+    // reference: keep the exact same header, tab rail, panel geometry, borders,
+    // bevels and purple lighting on Sound, Motion, FX, Power and Presets.
+    // Page-specific controls are painted above this shared background.
+    static const juce::Image sharedArtwork = juce::ImageCache::getFromMemory(
+        BinaryData::sound_bg_png, BinaryData::sound_bg_pngSize);
+    if (sharedArtwork.isValid())
+    {
+        g.drawImage(sharedArtwork, 0.0f, 0.0f, 1100.0f, 619.5f,
+                    0.0f, 0.0f, (float)sharedArtwork.getWidth(), (float)sharedArtwork.getHeight());
+        return;
+    }
+
     if (page >= 1 && page <= 3)
     {
         juce::Rectangle<float> shell(8.0f, 7.0f, 1084.0f, 686.0f);
