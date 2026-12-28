@@ -173,8 +173,8 @@ juce::Typeface::Ptr LOLLookAndFeel::getTypefaceForFont(const juce::Font& font)
 
 LOLLookAndFeel::LOLLookAndFeel()
 {
-    medium = juce::Typeface::createSystemTypefaceFor(BinaryData::inter_medium_otf, BinaryData::inter_medium_otfSize);
-    semibold = juce::Typeface::createSystemTypefaceFor(BinaryData::inter_semibold_otf, BinaryData::inter_semibold_otfSize);
+    medium = juce::Font(juce::FontOptions(14.0f)).getTypefacePtr();
+    semibold = juce::Font(juce::FontOptions(14.0f, juce::Font::bold)).getTypefacePtr();
     setColour(juce::ComboBox::backgroundColourId, soft);
     setColour(juce::ComboBox::textColourId, ink);
     setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff302d47));
@@ -201,30 +201,6 @@ LOLLookAndFeel::LOLLookAndFeel()
 void LOLLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
                                       float position, float startAngle, float endAngle, juce::Slider& slider)
 {
-    if (slider.getProperties()["sprite"])
-    {
-        const auto area = slider.getLocalBounds().toFloat();
-        const auto c = area.getCentre();
-        const float u = area.getWidth() / 124.0f;
-        const float from = juce::MathConstants<float>::pi * 1.25f, to = juce::MathConstants<float>::pi * 2.75f;
-        const float angle = from + (float)slider.valueToProportionOfLength(slider.getValue()) * (to - from);
-        g.drawImage(juce::ImageCache::getFromMemory(BinaryData::knob_png, BinaryData::knob_pngSize),
-                    juce::Rectangle<float>(80.0f * u, 80.0f * u).withCentre(c));
-        juce::Path track, value;
-        track.addCentredArc(c.x, c.y, 50.0f * u, 50.0f * u, 0.0f, from, to, true);
-        value.addCentredArc(c.x, c.y, 50.0f * u, 50.0f * u, 0.0f, from, juce::jmax(from + 0.12f, angle), true);
-        g.setColour(juce::Colour(0x506a5a9a));
-        g.strokePath(track, juce::PathStrokeType(8.0f * u));
-        const std::pair<float, juce::uint32> glow[] = { { 18.0f, 0x2a7a1cff }, { 12.0f, 0x608a2cff }, { 8.0f, 0xff8b45ff }, { 3.0f, 0xffdcc4ff } };
-        for (const auto& layer : glow)
-        {
-            g.setColour(juce::Colour(layer.second));
-            g.strokePath(value, juce::PathStrokeType(layer.first * u));
-        }
-        g.setColour(juce::Colour(0xffe9dfff));
-        g.drawLine({ c.getPointOnCircumference(20.0f * u, angle), c.getPointOnCircumference(33.0f * u, angle) }, 4.0f * u);
-        return;
-    }
     const auto area = juce::Rectangle<int>(x, y, width, height).toFloat();
     const auto centre = area.getCentre();
     const float radius = juce::jmin(area.getWidth(), area.getHeight()) * 0.5f - 3.0f;
@@ -2134,13 +2110,6 @@ void LOLAudioProcessorEditor::drawBackdrop(juce::Graphics& g)
 {
     g.fillAll(page_);
     g.addTransform(juce::AffineTransform::scale(uiScale));
-    if (page == 0)
-    {
-        g.drawImage(juce::ImageCache::getFromMemory(BinaryData::sound_bg_png, BinaryData::sound_bg_pngSize),
-                    { 0.0f, 0.0f, 1100.0f, 619.0f });
-        return;
-    }
-
     if (page == 4)
     {
         const juce::Colour glowColour(0xff6a2cff);
