@@ -2415,7 +2415,12 @@ void LOLAudioProcessorEditor::resized()
     audioProcessor.parameters.state.setProperty("uiScale", uiScale, nullptr);
     for (auto* child : getChildren())
         if (child != saveWindow.get() && dynamic_cast<juce::ResizableCornerComponent*>(child) == nullptr)
+        {
+            // Always rebuild the transform from identity. Applying scale()
+            // repeatedly compounds the previous resize and misaligns hit areas.
+            child->setTransform(juce::AffineTransform());
             child->setTransform(juce::AffineTransform::scale(uiScale));
+        }
     repaint();
 
     previousButton.setBounds(251, 18, 40, 38);
