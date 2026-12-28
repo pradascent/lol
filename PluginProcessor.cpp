@@ -300,7 +300,7 @@ public:
         const double lfoIncrement = lfoRate / sampleRate;
         const double narrow = std::sqrt(spread);
 
-        const float sampleLevel = 0.0f;   // added sounds are switched off
+        const float sampleLevel = load("SMP_LEVEL");
         const float synthLevel = 1.0f;
         const bool reversed = load("SMP_REVERSE") > 0.5f, looped = load("SMP_LOOP") > 0.5f;
         const double sampleStep = sample == nullptr ? 0.0
@@ -758,11 +758,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout LOLAudioProcessor::createPar
 
 void LOLAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
-    // Light on the CPU: voices run at the host rate (factor 0 = no oversampling).
-    // Factor 1 gives cleaner FM, drive and fold at about twice the voice cost.
+    // 2x oversampling reduces aliasing from FM, drive and wave folding.
+    // The host-facing effects remain at the native sample rate.
     maxBlockSize = juce::jmax(1, samplesPerBlock);
     oversampling = std::make_unique<juce::dsp::Oversampling<float>>(
-        (size_t)juce::jmax(1, getTotalNumOutputChannels()), 0,
+        (size_t)juce::jmax(1, getTotalNumOutputChannels()), 1,
         juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
     oversampling->initProcessing((size_t)maxBlockSize);
     setLatencySamples(juce::roundToInt(oversampling->getLatencyInSamples()));
@@ -770,7 +770,7 @@ void LOLAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     arpMidi.ensureSize(8192);
     limiterGain = 1.0f;
     resetArpeggiator();
-    synth.setCurrentPlaybackSampleRate(sampleRate);
+    synth.setCurrentPlaybackSampleRate(sampleRate * 2.0);
 
     using Type = juce::dsp::LinkwitzRileyFilterType;
     const juce::dsp::ProcessSpec ottSpec { sampleRate, (juce::uint32)maxBlockSize,
@@ -1171,7 +1171,7 @@ void LOLAudioProcessor::renderSynth(juce::AudioBuffer<float>& buffer, juce::Midi
         for (const auto metadata : midi)
             if (metadata.samplePosition >= start && metadata.samplePosition < start + size)
                 oversampledMidi.addEvent(metadata.data, metadata.numBytes,
-                                         metadata.samplePosition - start);
+                                         (metadata.samplePosition - start) * 2);
 
         synth.renderNextBlock(view, oversampledMidi, 0, view.getNumSamples());
         oversampling->processSamplesDown(block);

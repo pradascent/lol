@@ -18,7 +18,6 @@ class LOLWaveEditor final : public juce::Component
         {
             setInterceptsMouseClicks(true, false);
             setMouseCursor(juce::MouseCursor::CrosshairCursor);
-            setTooltip("Click and drag to draw the waveform");
         }
         void paint(juce::Graphics& g) override
         {
