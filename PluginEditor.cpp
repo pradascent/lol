@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "WaveEditor.h"
 #include "BinaryData.h"
 
 namespace
@@ -687,11 +688,23 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
         slider.updateText();
     }
 
-    shapeA.addItemList({ "Sine", "Saw", "Square", "Triangle", "Bright" }, 1);
-    shapeB.addItemList({ "Sine", "Saw", "Square", "Triangle", "Bright" }, 1);
-    shapeC.addItemList({ "Sine", "Saw", "Square", "Triangle", "Bright" }, 1);
+    shapeA.addItemList({ "Sine", "Saw", "Square", "Triangle", "Bright", "Custom" }, 1);
+    shapeB.addItemList({ "Sine", "Saw", "Square", "Triangle", "Bright", "Custom" }, 1);
+    shapeC.addItemList({ "Sine", "Saw", "Square", "Triangle", "Bright", "Custom" }, 1);
     for (auto* combo : { &shapeA, &shapeB, &shapeC, &presetBox })
         addAndMakeVisible(*combo);
+    addAndMakeVisible(waveEditorButton);
+    waveEditorButton.setButtonText("WAVE");
+    waveEditorButton.onClick = [this]
+    {
+        juce::DialogWindow::LaunchOptions options;
+        options.dialogTitle = "LOL Wave Editor";
+        options.dialogBackgroundColour = juce::Colour(0xff191326);
+        options.content.setOwned(new LOLWaveEditor(audioProcessor));
+        options.useNativeTitleBar = true;
+        options.resizable = true;
+        options.launchAsync();
+    };
     shapeAAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         audioProcessor.parameters, "SHAPE_A", shapeA);
     shapeBAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
@@ -944,6 +957,7 @@ void LOLAudioProcessorEditor::showPage(int newPage)
 {
     page = newPage;
     const bool purple = page == 4 || page == 0;
+    waveEditorButton.setVisible(page == 0);
     shapeA.setVisible(page != 4);
     shapeB.setVisible(page != 4);
     shapeC.setVisible(page == 0);
@@ -2455,6 +2469,7 @@ void LOLAudioProcessorEditor::resized()
     slope.setBounds(910, 468, 130, 30);
     generateButton.setBounds(833, 18, 118, 38);
     typeButton.setBounds(1006, 18, 80, 38);
+    waveEditorButton.setBounds(438, 142, 34, 36);
     shapeA.setBounds(62, 142, 100, 36);
     shapeB.setBounds(196, 142, 100, 36);
     shapeC.setBounds(330, 142, 104, 36);

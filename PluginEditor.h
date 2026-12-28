@@ -152,6 +152,7 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAAttachment, shapeBAttachment, shapeCAttachment, lfo2Attachment,
         arpModeAttachment, arpRateAttachment, arpOctavesAttachment,
         distTypeAttachment, slopeAttachment;
+    juce::TextButton waveEditorButton;
     juce::TextButton generateButton, typeButton, saveButton, previousButton, nextButton;
     std::array<juce::TextButton, 5> tabs;
     std::array<juce::TextButton, 5> filterButtons;
