@@ -300,7 +300,7 @@ public:
         const double lfoIncrement = lfoRate / sampleRate;
         const double narrow = std::sqrt(spread);
 
-        const float sampleLevel = load("SMP_LEVEL");
+        const float sampleLevel = 0.0f;   // added sounds are switched off
         const float synthLevel = 1.0f;
         const bool reversed = load("SMP_REVERSE") > 0.5f, looped = load("SMP_LOOP") > 0.5f;
         const double sampleStep = sample == nullptr ? 0.0
@@ -333,8 +333,8 @@ public:
         float morph = morphKnob;
         auto oscillator = [&](auto level, double phase)
         {
-            if (shapeA == 5 || morph <= 0.0f)
-                return shapeA == 5 ? owner.readCustomWave(0, level, phase) : (float)waveBank.read(shapeA, level, phase);
+            if (morph <= 0.0f)
+                return (float)waveBank.read(shapeA, level, phase);
 
             const float position = morph * 4.0f;
             const int step = juce::jmin(3, (int)position);
@@ -431,8 +431,8 @@ public:
             const float phaseOffsetB = smoothOscBPhase.getNextValue();
             const float phaseOffsetC = smoothOscCPhase.getNextValue();
             const float oscA = oscillator(levelA, phaseA + phaseOffsetA + phaseMod);
-            const float oscB = (shapeB == 5 ? owner.readCustomWave(1, levelB, phaseB + phaseOffsetB) : waveBank.read(shapeB, levelB, phaseB + phaseOffsetB));
-            const float oscC = (shapeC == 5 ? owner.readCustomWave(2, levelC, phaseC + phaseOffsetC) : waveBank.read(shapeC, levelC, phaseC + phaseOffsetC));
+            const float oscB = waveBank.read(shapeB, levelB, phaseB + phaseOffsetB);
+            const float oscC = waveBank.read(shapeC, levelC, phaseC + phaseOffsetC);
             const float sub = (float)std::sin(twoPi * phaseSub);
 
             // Preserve OSC_MIX as the A/B blend control. New per-oscillator
@@ -664,12 +664,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout LOLAudioProcessor::createPar
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> layout;
 
     layout.push_back(std::make_unique<Choice>("SHAPE_A", "OSC A Shape",
-        juce::StringArray{ "Sine", "Saw", "Square", "Triangle", "Bright", "Custom" }, 1));
+        juce::StringArray{ "Sine", "Saw", "Square", "Triangle", "Bright" }, 1));
     layout.push_back(std::make_unique<Choice>("SHAPE_B", "OSC B Shape",
-        juce::StringArray{ "Sine", "Saw", "Square", "Triangle", "Bright", "Custom" }, 0));
+        juce::StringArray{ "Sine", "Saw", "Square", "Triangle", "Bright" }, 0));
     // New independent oscillator controls. Legacy IDs below remain intact so
     // existing sessions and automation continue to load unchanged.
-    const juce::StringArray waveChoices { "Sine", "Saw", "Square", "Triangle", "Bright", "Custom" };
+    const juce::StringArray waveChoices { "Sine", "Saw", "Square", "Triangle", "Bright" };
     layout.push_back(std::make_unique<Choice>("SHAPE_C", "OSC C Shape", waveChoices, 4));
     for (const auto& osc : { juce::String("A"), juce::String("B"), juce::String("C") })
     {
@@ -758,11 +758,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout LOLAudioProcessor::createPar
 
 void LOLAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
-    // 2x oversampling reduces aliasing from FM, drive and wave folding.
-    // The host-facing effects remain at the native sample rate.
+    // Light on the CPU: voices run at the host rate (factor 0 = no oversampling).
+    // Factor 1 gives cleaner FM, drive and fold at about twice the voice cost.
     maxBlockSize = juce::jmax(1, samplesPerBlock);
     oversampling = std::make_unique<juce::dsp::Oversampling<float>>(
-        (size_t)juce::jmax(1, getTotalNumOutputChannels()), 1,
+        (size_t)juce::jmax(1, getTotalNumOutputChannels()), 0,
         juce::dsp::Oversampling<float>::filterHalfBandPolyphaseIIR, true, true);
     oversampling->initProcessing((size_t)maxBlockSize);
     setLatencySamples(juce::roundToInt(oversampling->getLatencyInSamples()));
@@ -770,7 +770,7 @@ void LOLAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     arpMidi.ensureSize(8192);
     limiterGain = 1.0f;
     resetArpeggiator();
-    synth.setCurrentPlaybackSampleRate(sampleRate * 2.0);
+    synth.setCurrentPlaybackSampleRate(sampleRate);
 
     using Type = juce::dsp::LinkwitzRileyFilterType;
     const juce::dsp::ProcessSpec ottSpec { sampleRate, (juce::uint32)maxBlockSize,
@@ -1171,7 +1171,7 @@ void LOLAudioProcessor::renderSynth(juce::AudioBuffer<float>& buffer, juce::Midi
         for (const auto metadata : midi)
             if (metadata.samplePosition >= start && metadata.samplePosition < start + size)
                 oversampledMidi.addEvent(metadata.data, metadata.numBytes,
-                                         (metadata.samplePosition - start) * 2);
+                                         metadata.samplePosition - start);
 
         synth.renderNextBlock(view, oversampledMidi, 0, view.getNumSamples());
         oversampling->processSamplesDown(block);
@@ -1430,13 +1430,6 @@ juce::AudioProcessorEditor* LOLAudioProcessor::createEditor()
 void LOLAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
 {
     auto state = parameters.copyState();
-    for (int osc = 0; osc < 3; ++osc)
-    {
-        auto wave = getCustomWave(osc);
-        juce::StringArray values;
-        for (float v : wave) values.add(juce::String(v, 7));
-        state.setProperty("customWave" + juce::String(osc), values.joinIntoString(","), nullptr);
-    }
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     copyXmlToBinary(*xml, destination);
 }
@@ -1447,7 +1440,6 @@ void LOLAudioProcessor::setStateInformation(const void* data, int size)
     if (xml && xml->hasTagName(parameters.state.getType()))
     {
         parameters.replaceState(juce::ValueTree::fromXml(*xml));
-        restoreCustomWaves();
     }
 }
 
@@ -1480,74 +1472,5 @@ void LOLAudioProcessor::randomizeFilter()
     {
         mutateHistory.push_back(std::move(before));
         if (mutateHistory.size() > 20) mutateHistory.erase(mutateHistory.begin());
-    }
-}
-
-LOLAudioProcessor::CustomWave LOLAudioProcessor::getCustomWave(int osc) const
-{
-    CustomWave result {};
-    if (osc < 0 || osc >= 3) return result;
-    if (auto* bank = customBanks[(size_t)osc].load(std::memory_order_acquire))
-        return bank->source;
-    for (int i = 0; i < customSize; ++i)
-        result[(size_t)i] = std::sin(twoPi * i / customSize);
-    return result;
-}
-
-void LOLAudioProcessor::setCustomWave(int osc, const CustomWave& wave)
-{
-    if (osc < 0 || osc >= 3) return;
-    auto bank = std::make_unique<CustomBank>();
-    bank->source = wave;
-    // Fourier reconstruction with a separate harmonic limit for each pitch range.
-    std::array<double, 129> re {}, im {};
-    for (int k = 1; k < 128; ++k)
-        for (int n = 0; n < customSize; ++n)
-        {
-            double a = twoPi * k * n / customSize;
-            re[(size_t)k] += wave[(size_t)n] * std::cos(a) * 2.0 / customSize;
-            im[(size_t)k] += wave[(size_t)n] * std::sin(a) * 2.0 / customSize;
-        }
-    for (size_t level = 0; level < harmonicLimits.size(); ++level)
-    {
-        auto& table = bank->levels[level];
-        for (int n = 0; n < customSize; ++n)
-        {
-            double value = 0;
-            for (int k = 1; k <= juce::jmin(127, harmonicLimits[level]); ++k)
-            {
-                double a = twoPi * k * n / customSize;
-                value += re[(size_t)k] * std::cos(a) + im[(size_t)k] * std::sin(a);
-            }
-            table[(size_t)n] = (float)value;
-        }
-        table[customSize] = table[0];
-    }
-    auto* ptr = bank.get();
-    customStorage.push_back(std::move(bank));
-    customBanks[(size_t)osc].store(ptr, std::memory_order_release);
-}
-
-float LOLAudioProcessor::readCustomWave(int osc, size_t level, double phase) const noexcept
-{
-    auto* bank = customBanks[(size_t)osc].load(std::memory_order_acquire);
-    if (!bank) return (float)std::sin(twoPi * phase);
-    const auto& t = bank->levels[level];
-    double x = (phase - std::floor(phase)) * customSize;
-    int i = juce::jmin((int)x, customSize - 1);
-    return t[(size_t)i] + (t[(size_t)i + 1] - t[(size_t)i]) * (float)(x - i);
-}
-
-void LOLAudioProcessor::restoreCustomWaves()
-{
-    for (int osc = 0; osc < 3; ++osc)
-    {
-        auto str = parameters.state.getProperty("customWave" + juce::String(osc)).toString();
-        auto values = juce::StringArray::fromTokens(str, ",", "");
-        if (values.size() != customSize) continue;
-        CustomWave wave {};
-        for (int i = 0; i < customSize; ++i)
-            wave[(size_t)i] = juce::jlimit(-1.0f, 1.0f, values[i].getFloatValue());
-        setCustomWave(osc, wave);
     }
 }

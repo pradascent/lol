@@ -62,6 +62,7 @@ public:
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
+        bool hitTest(int, int y) override { return y > 196; }   // header clicks pass through
 
 private:
     float get(const char* id) const;            // normalised 0..1
@@ -91,6 +92,7 @@ public:
     void resized() override;
     void generate(int type);   // 0 = fully random
     void mouseUp(const juce::MouseEvent&) override;
+        bool hitTest(int, int y) override { return y > 196; }   // header clicks pass through
 
 private:
     struct Knob
@@ -113,6 +115,7 @@ private:
         void resized() override;
         void paint(juce::Graphics&) override;
         void mouseUp(const juce::MouseEvent&) override;
+        bool hitTest(int, int y) override { return y > 196; }   // header clicks pass through
     private:
         void listBoxItemClicked(int, const juce::MouseEvent&) override;
         bool isInCategory(int id, int cat) const;
@@ -152,7 +155,6 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAAttachment, shapeBAttachment, shapeCAttachment, lfo2Attachment,
         arpModeAttachment, arpRateAttachment, arpOctavesAttachment,
         distTypeAttachment, slopeAttachment;
-    juce::TextButton waveEditorButton;
     juce::TextButton generateButton, typeButton, saveButton, previousButton, nextButton;
     std::array<juce::TextButton, 5> tabs;
     std::array<juce::TextButton, 5> filterButtons;

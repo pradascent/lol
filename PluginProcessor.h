@@ -61,13 +61,6 @@ public:
     bool hasSample() const { return currentSample() != nullptr; }
     std::shared_ptr<const LOLSample> currentSample() const;
 
-    static constexpr int customSize = 256;
-    using CustomWave = std::array<float, customSize>;
-    struct CustomBank { std::array<std::array<float, customSize + 1>, 17> levels {}; CustomWave source {}; };
-    CustomWave getCustomWave(int osc) const;
-    void setCustomWave(int osc, const CustomWave& wave); // message thread
-    float readCustomWave(int osc, size_t level, double phase) const noexcept;
-
     // Recent output samples for the waveform display (written by the audio thread).
     static constexpr int scopeSize = 2048;
     std::array<std::atomic<float>, scopeSize> scope {};
@@ -79,10 +72,6 @@ public:
     std::array<std::atomic<float>, 3> ottMeter {};   // low, mid, high level, 0..1, for the editor
 
 private:
-    std::array<std::atomic<const CustomBank*>, 3> customBanks {};
-    // Published banks remain alive until processor destruction; audio thread never locks or frees.
-    std::vector<std::unique_ptr<CustomBank>> customStorage;
-    void restoreCustomWaves();
     using Snapshot = std::vector<std::pair<juce::RangedAudioParameter*, float>>;
     std::vector<Snapshot> mutateHistory;   // values from before each mutation
     mutable juce::SpinLock sampleLock;
