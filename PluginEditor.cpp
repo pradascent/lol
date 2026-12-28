@@ -72,19 +72,27 @@ void premiumPanel(juce::Graphics& g, juce::Rectangle<float> r, float corner)
 {
     juce::Path shape;
     shape.addRoundedRectangle(r, corner);
-    juce::DropShadow(juce::Colours::black.withAlpha(0.6f), 16, { 0, 7 }).drawForPath(g, shape);
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff1d1b29), 0.0f, r.getY(),
-                                          juce::Colour(0xff121119), 0.0f, r.getBottom(), false));
+    // Violet bloom beneath a deep, almost-black glass surface.
+    juce::DropShadow(juce::Colour(0xff762cff).withAlpha(0.20f), 13, { 0, 3 }).drawForPath(g, shape);
+    juce::DropShadow(juce::Colours::black.withAlpha(0.78f), 18, { 0, 7 }).drawForPath(g, shape);
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff171326), 0.0f, r.getY(),
+                                          juce::Colour(0xff070711), 0.0f, r.getBottom(), false));
     g.fillPath(shape);
-    g.setColour(juce::Colour(0xff2c2a3f));
-    g.strokePath(shape, juce::PathStrokeType(1.0f));
-    g.setGradientFill(juce::ColourGradient(juce::Colours::transparentWhite, r.getX(), 0.0f,
-                                          juce::Colours::transparentWhite, r.getRight(), 0.0f, false));
-    juce::ColourGradient edge(juce::Colours::white.withAlpha(0.03f), r.getX(), 0.0f,
-                              juce::Colours::white.withAlpha(0.03f), r.getRight(), 0.0f, false);
-    edge.addColour(0.5, juce::Colours::white.withAlpha(0.16f));
-    g.setGradientFill(edge);
-    g.fillRect(r.getX() + corner, r.getY() + 1.0f, r.getWidth() - corner * 2.0f, 1.0f);
+    juce::ColourGradient rim(juce::Colour(0xffc7a6ff).withAlpha(0.82f), r.getX(), r.getY(),
+                             juce::Colour(0xff5720c9).withAlpha(0.76f), r.getRight(), r.getBottom(), false);
+    rim.addColour(0.48, juce::Colour(0xff34205e).withAlpha(0.95f));
+    g.setGradientFill(rim);
+    g.strokePath(shape, juce::PathStrokeType(1.25f));
+    g.setColour(juce::Colours::white.withAlpha(0.13f));
+    g.drawLine(r.getX() + corner, r.getY() + 2.0f, r.getRight() - corner, r.getY() + 2.0f, 1.0f);
+    // Narrow diagonal glass reflection, matching the Sound reference.
+    juce::Path reflection;
+    reflection.addQuadrilateral(r.getRight() - corner * 2.8f, r.getY() + 1.0f,
+                                r.getRight() - corner * 1.2f, r.getY() + 1.0f,
+                                r.getRight() - corner * 3.2f, r.getBottom() - 1.0f,
+                                r.getRight() - corner * 4.8f, r.getBottom() - 1.0f);
+    g.setColour(juce::Colour(0xff8e43ff).withAlpha(0.075f));
+    g.fillPath(reflection);
 }
 
 void addTexture(juce::Graphics& g, const juce::Path& shape)
@@ -268,10 +276,17 @@ void LOLLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& butto
     if (down) fill = fill.darker(0.3f);
     g.setGradientFill(juce::ColourGradient(fill.brighter(0.25f), 0.0f, area.getY(), fill.darker(0.2f), 0.0f, area.getBottom(), false));
     g.fillPath(shape);
-    g.setColour(juce::Colour(on ? 0xff8f74ff : 0xff302d47));
-    g.strokePath(shape, juce::PathStrokeType(1.0f));
-    g.setColour(juce::Colours::white.withAlpha(on ? 0.22f : 0.09f));
+    if (on)
+    {
+        juce::DropShadow(juce::Colour(0xff8a32ff).withAlpha(0.48f), 10, { 0, 0 }).drawForPath(g, shape);
+        g.setColour(juce::Colour(0xffa66aff).withAlpha(0.9f));
+    }
+    else g.setColour(juce::Colour(0xff51466f));
+    g.strokePath(shape, juce::PathStrokeType(on ? 1.5f : 1.0f));
+    g.setColour(juce::Colours::white.withAlpha(on ? 0.30f : 0.12f));
     g.fillRect(area.getX() + 8.0f, area.getY() + 1.0f, area.getWidth() - 16.0f, 1.0f);
+    g.setColour(juce::Colour(0xff8b40ff).withAlpha(on ? 0.22f : 0.045f));
+    g.fillRoundedRectangle(area.reduced(2.0f).withHeight(3.0f).withY(area.getBottom() - 4.0f), 1.5f);
     if (tab && on)
     {
         g.setColour(juce::Colour(0xff9d86ff));
@@ -679,6 +694,7 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
         options.content.setOwned(new LOLWaveEditor(audioProcessor));
         options.useNativeTitleBar = true;
         options.resizable = true;
+        options.escapeKeyTriggersCloseButton = true;
         options.launchAsync();
     };
     shapeAAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
@@ -2060,11 +2076,19 @@ void LOLAudioProcessorEditor::drawWaveform(juce::Graphics& g)
     frame.addRoundedRectangle(screen, 22.0f);
     g.reduceClipRegion(frame);
 
-    g.setColour(juce::Colour(0xff0c0f0f));
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff100b20), screen.getX(), screen.getY(),
+                                          juce::Colour(0xff05050d), screen.getRight(), screen.getBottom(), false));
     g.fillRect(screen);
+    g.setColour(juce::Colour(0xff8d6aff).withAlpha(0.075f));
+    for (int i = 1; i < 16; ++i)
+        g.drawVerticalLine((int)(screen.getX() + screen.getWidth() * (float)i / 16.0f), screen.getY(), screen.getBottom());
+    for (int i = 1; i < 5; ++i)
+        g.drawHorizontalLine((int)(screen.getY() + screen.getHeight() * (float)i / 5.0f), screen.getX(), screen.getRight());
+    g.setColour(juce::Colour(0xff9a5cff).withAlpha(0.55f));
+    g.drawRoundedRectangle(screen, 22.0f, 1.1f);
 
     // Silk lines: one bright line and many faint ones, all following the real output.
-    const juce::Colour mint(0xff9d86ff), sky(0xff7c5cff);
+    const juce::Colour mint(0xffbd8aff), sky(0xff762dff);
     juce::ColourGradient silk(mint.withAlpha(0.0f), 50.0f, 0.0f, sky.withAlpha(0.0f), 1050.0f, 0.0f, false);
     silk.addColour(0.25, mint);
     silk.addColour(0.75, sky);
@@ -2108,8 +2132,37 @@ void LOLAudioProcessorEditor::drawWaveform(juce::Graphics& g)
 
 void LOLAudioProcessorEditor::drawBackdrop(juce::Graphics& g)
 {
-    g.fillAll(page_);
+    g.fillAll(juce::Colour(0xff05040d));
     g.addTransform(juce::AffineTransform::scale(uiScale));
+    if (page >= 1 && page <= 3)
+    {
+        juce::Rectangle<float> shell(8.0f, 7.0f, 1084.0f, 686.0f);
+        juce::Path frame; frame.addRoundedRectangle(shell, 18.0f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff18112b), 0.0f, 0.0f,
+                                              juce::Colour(0xff070610), 0.0f, 690.0f, false));
+        g.fillPath(frame);
+        juce::ColourGradient border(juce::Colour(0xffb18aff), 8.0f, 7.0f,
+                                    juce::Colour(0xff5620c4), 1092.0f, 693.0f, false);
+        border.addColour(0.52, juce::Colour(0xff342052));
+        g.setGradientFill(border);
+        g.strokePath(frame, juce::PathStrokeType(1.4f));
+        g.setColour(juce::Colour(0xff8e42ff).withAlpha(0.12f));
+        g.drawLine(18.0f, 10.0f, 1080.0f, 10.0f, 1.0f);
+    }
+
+    // Sound page uses the supplied production artwork as its exact base layer.
+    // All JUCE controls and live graphs are drawn above it, keeping the artwork
+    // crisp and preserving the reference layout without adding new UI elements.
+    if (page == 0)
+    {
+        static const juce::Image soundArtwork = juce::ImageCache::getFromMemory(
+            BinaryData::sound_bg_png, BinaryData::sound_bg_pngSize);
+        if (soundArtwork.isValid())
+            g.drawImage(soundArtwork, 0.0f, 0.0f, 1100.0f, 619.5f,
+                        0.0f, 0.0f, (float)soundArtwork.getWidth(), (float)soundArtwork.getHeight());
+        return;
+    }
+
     if (page == 4)
     {
         const juce::Colour glowColour(0xff6a2cff);
@@ -2361,10 +2414,10 @@ void LOLAudioProcessorEditor::paint(juce::Graphics& g)
     {
         drawWaveform(g);
         const char* titles[] = { "", "MOTION  /  MODULATION", "FX  /  EFFECTS", "POWER  /  TONE" };
-        g.setColour(juce::Colour(0xffc7b9ff));
+        g.setColour(juce::Colour(0xffd9c6ff));
         g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
         g.drawText(titles[page], 48, 132, 320, 22, juce::Justification::centredLeft);
-        g.setColour(juce::Colour(0xff8466f5).withAlpha(0.7f));
+        g.setColour(juce::Colour(0xff9b4dff).withAlpha(0.9f));
         g.fillRoundedRectangle(48.0f, 157.0f, 54.0f, 2.0f, 1.0f);
     }
     else if (page == 0)

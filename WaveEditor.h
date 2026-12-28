@@ -1,5 +1,9 @@
 #pragma once
 #include "PluginProcessor.h"
+#include <cmath>
+#include <functional>
+#include <memory>
+#include <vector>
 
 class LOLWaveEditor final : public juce::Component
 {
@@ -8,7 +12,14 @@ class LOLWaveEditor final : public juce::Component
     {
     public:
         Wave wave {};
+        std::function<void()> gestureStarted;
         std::function<void()> changed;
+        Plot()
+        {
+            setInterceptsMouseClicks(true, false);
+            setMouseCursor(juce::MouseCursor::CrosshairCursor);
+            setTooltip("Click and drag to draw the waveform");
+        }
         void paint(juce::Graphics& g) override
         {
             auto r = getLocalBounds().toFloat().reduced(8);
@@ -18,20 +29,39 @@ class LOLWaveEditor final : public juce::Component
             for (int i=0;i<=4;++i) { float y=r.getY()+r.getHeight()*i/4; g.drawHorizontalLine((int)y,r.getX(),r.getRight()); }
             juce::Path path;
             for(int i=0;i<256;++i) { float x=r.getX()+r.getWidth()*i/255.0f; float y=r.getCentreY()-wave[(size_t)i]*r.getHeight()*0.48f; if(i==0) path.startNewSubPath(x,y); else path.lineTo(x,y); }
-            g.setColour(juce::Colour(0xffbd70ff)); g.strokePath(path,juce::PathStrokeType(2.5f));
+            g.setColour(juce::Colour(0x663f1b68));
+            g.strokePath(path, juce::PathStrokeType(7.0f));
+            g.setColour(juce::Colour(0xffbd70ff));
+            g.strokePath(path, juce::PathStrokeType(2.5f));
         }
-        void mouseDown(const juce::MouseEvent& e) override { last=-1; draw(e); }
+        void mouseDown(const juce::MouseEvent& e) override
+        {
+            last = -1;
+            if (gestureStarted) gestureStarted();
+            draw(e);
+        }
         void mouseDrag(const juce::MouseEvent& e) override { draw(e); }
+        void mouseUp(const juce::MouseEvent&) override { last = -1; }
     private:
         int last=-1; float lastValue=0;
         void draw(const juce::MouseEvent& e)
         {
             auto r=getLocalBounds().toFloat().reduced(8);
-            int n=juce::jlimit(0,255,(int)std::round((e.position.x-r.getX())/juce::jmax(1.0f,r.getWidth())*255));
-            float v=juce::jlimit(-1.0f,1.0f,(r.getCentreY()-e.position.y)/juce::jmax(1.0f,r.getHeight()*0.48f));
-            if(last<0 || last==n) wave[(size_t)n]=v;
-            else for(int i=juce::jmin(last,n);i<=juce::jmax(last,n);++i) wave[(size_t)i]=lastValue+(v-lastValue)*(float)(i-last)/(float)(n-last);
-            last=n; lastValue=v; if(changed) changed(); repaint();
+            const int n = juce::jlimit(0, 255,
+                (int) std::round((e.position.x - r.getX()) / juce::jmax(1.0f, r.getWidth()) * 255.0f));
+            const float v = juce::jlimit(-1.0f, 1.0f,
+                (r.getCentreY() - e.position.y) / juce::jmax(1.0f, r.getHeight() * 0.48f));
+
+            if (last < 0 || last == n)
+                wave[(size_t)n] = v;
+            else
+                for (int i = juce::jmin(last, n); i <= juce::jmax(last, n); ++i)
+                    wave[(size_t)i] = lastValue + (v - lastValue) * (float)(i - last) / (float)(n - last);
+
+            last = n;
+            lastValue = v;
+            if (changed) changed();
+            repaint();
         }
     };
 public:
@@ -39,7 +69,9 @@ public:
     {
         osc.addItemList({"OSC A", "OSC B", "OSC C"},1); osc.setSelectedId(1); addAndMakeVisible(osc);
         osc.onChange=[this]{ load(); };
-        addAndMakeVisible(plot); plot.changed=[this]{ remember(); };
+        addAndMakeVisible(plot);
+        plot.gestureStarted = [this] { remember(); };
+        plot.changed = [this] { plot.repaint(); };
         for(auto* b : {&smooth,&normalize,&random,&undo,&clear,&importWav,&exportWav,&apply,&warp}) addAndMakeVisible(*b);
         smooth.setButtonText("Smooth"); normalize.setButtonText("Normalize"); random.setButtonText("Random"); undo.setButtonText("Undo"); clear.setButtonText("Clear"); importWav.setButtonText("Import WAV"); exportWav.setButtonText("Export WAV"); apply.setButtonText("Apply to OSC"); warp.setButtonText("Warp");
         smooth.onClick=[this]{ remember(); auto old=plot.wave; for(int i=0;i<256;++i) plot.wave[(size_t)i]=(old[(size_t)((i+255)%256)]+2*old[(size_t)i]+old[(size_t)((i+1)%256)])*0.25f; plot.repaint(); };
@@ -48,9 +80,22 @@ public:
         clear.onClick=[this]{ remember(); plot.wave.fill(0); plot.repaint(); };
         undo.onClick=[this]{ if(!history.empty()){plot.wave=history.back(); history.pop_back(); plot.repaint();} };
         warp.onClick=[this]{ remember(); auto old=plot.wave; for(int i=0;i<256;++i){float x=(float)i/256; float q=x*x*256; int j=(int)q%256; float f=q-std::floor(q); plot.wave[(size_t)i]=old[(size_t)j]*(1-f)+old[(size_t)((j+1)%256)]*f;} plot.repaint(); };
-        apply.onClick=[this]{ int n=osc.getSelectedId()-1; processor.setCustomWave(n,plot.wave); const char* ids[]={"SHAPE_A","SHAPE_B","SHAPE_C"}; if(auto* param=processor.parameters.getParameter(ids[n])) {param->beginChangeGesture(); param->setValueNotifyingHost(param->convertTo0to1(5)); param->endChangeGesture();} };
+        apply.onClick = [this]
+        {
+            const int n = juce::jlimit(0, 2, osc.getSelectedId() - 1);
+            processor.setCustomWave(n, plot.wave);
+            const char* ids[] = { "SHAPE_A", "SHAPE_B", "SHAPE_C" };
+            if (auto* param = processor.parameters.getParameter(ids[n]))
+            {
+                param->beginChangeGesture();
+                param->setValueNotifyingHost(param->convertTo0to1(5.0f));
+                param->endChangeGesture();
+            }
+        };
         importWav.onClick=[this]{ choose(false); }; exportWav.onClick=[this]{ choose(true); };
-        load(); setSize(700,400);
+        load();
+        setSize(760, 440);
+        setWantsKeyboardFocus(true);
     }
     void paint(juce::Graphics& g) override
     {
