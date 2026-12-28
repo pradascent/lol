@@ -934,8 +934,8 @@ void LOLAudioProcessorEditor::showPage(int newPage)
     page = newPage;
     const bool purple = page == 4 || page == 0;
     waveEditorButton.setVisible(page == 0);
-    shapeA.setVisible(page != 4);
-    shapeB.setVisible(page != 4);
+    shapeA.setVisible(page == 0 || page == 3);
+    shapeB.setVisible(page == 0 || page == 3);
     shapeC.setVisible(page == 0);
     const int icons[] = { 10, 11, 12, 13, 19 };
     for (int i = 0; i < 5; ++i)
@@ -2169,6 +2169,12 @@ void LOLAudioProcessorEditor::drawBackdrop(juce::Graphics& g)
     };
 
     panel(28, 564, 1044, 120, "");
+    if (page != 0 && page != 4)
+    {
+        g.setColour(violet);
+        g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
+        g.drawText("MACROS", 44, 567, 90, 16, juce::Justification::centredLeft);
+    }
 
     if (page == 0)
     {
@@ -2186,21 +2192,21 @@ void LOLAudioProcessorEditor::drawBackdrop(juce::Graphics& g)
     }
     else if (page == 1)
     {
-        panel(28, 322, 330, 226, "Filter LFO");
-        panel(376, 322, 312, 226, "LFO 2");
-        panel(706, 322, 366, 226, "Motion");
+        panel(28, 322, 330, 226, "01  /  FILTER LFO");
+        panel(376, 322, 312, 226, "02  /  LFO 2");
+        panel(706, 322, 366, 226, "03  /  MODULATION");
     }
     else if (page == 3)
     {
-        panel(28, 322, 330, 226, "Oscillator");
-        panel(376, 322, 330, 226, "Distortion");
-        panel(724, 322, 348, 226, "OTT & Filter");
+        panel(28, 322, 330, 226, "01  /  OSC SHAPE");
+        panel(376, 322, 330, 226, "02  /  DRIVE");
+        panel(724, 322, 348, 226, "03  /  DYNAMICS");
     }
     else
     {
-        panel(28, 322, 360, 226, "Distortion");
-        panel(406, 322, 306, 226, "Harmonics");
-        panel(730, 322, 342, 226, "Space");
+        panel(28, 322, 348, 226, "01  /  SATURATION");
+        panel(390, 322, 316, 226, "02  /  HARMONICS");
+        panel(724, 322, 348, 226, "03  /  SPACE");
     }
 }
 
@@ -2352,7 +2358,15 @@ void LOLAudioProcessorEditor::paint(juce::Graphics& g)
 
     g.addTransform(juce::AffineTransform::scale(uiScale));
     if (page != 0 && page != 4)
+    {
         drawWaveform(g);
+        const char* titles[] = { "", "MOTION  /  MODULATION", "FX  /  EFFECTS", "POWER  /  TONE" };
+        g.setColour(juce::Colour(0xffc7b9ff));
+        g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
+        g.drawText(titles[page], 48, 132, 320, 22, juce::Justification::centredLeft);
+        g.setColour(juce::Colour(0xff8466f5).withAlpha(0.7f));
+        g.fillRoundedRectangle(48.0f, 157.0f, 54.0f, 2.0f, 1.0f);
+    }
     else if (page == 0)
     {
         auto box = [&g](juce::Rectangle<float> r, const juce::String& text)

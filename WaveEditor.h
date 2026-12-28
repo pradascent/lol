@@ -52,7 +52,21 @@ public:
         importWav.onClick=[this]{ choose(false); }; exportWav.onClick=[this]{ choose(true); };
         load(); setSize(700,400);
     }
-    void paint(juce::Graphics& g) override { g.fillAll(juce::Colour(0xff191326)); }
+    void paint(juce::Graphics& g) override
+    {
+        g.fillAll(juce::Colour(0xff0e0d18));
+        auto r = getLocalBounds().toFloat().reduced(5.0f);
+        juce::Path frame;
+        frame.addRoundedRectangle(r, 14.0f);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff29203f), 0.0f, r.getY(),
+                                              juce::Colour(0xff14111f), 0.0f, r.getBottom(), false));
+        g.fillPath(frame);
+        g.setColour(juce::Colour(0xff7454bc));
+        g.strokePath(frame, juce::PathStrokeType(1.0f));
+        g.setColour(juce::Colour(0xffc7b9ff));
+        g.setFont(juce::Font(juce::FontOptions(15.0f, juce::Font::bold)));
+        g.drawText("WAVE EDITOR", 136, 10, 200, 30, juce::Justification::centredLeft);
+    }
     void resized() override
     {
         osc.setBounds(12,10,110,30); plot.setBounds(12,48,getWidth()-24,getHeight()-148);
