@@ -85,6 +85,8 @@ public:
     void paintSound(juce::Graphics&);
     std::vector<juce::Range<float>> wavePeaks;
     float waveKey = -1.0f;
+    float paintKey = -1.0f;
+    juce::TextButton newRandomButton;
     void paint(juce::Graphics&) override;
     void resized() override;
     void generate(int type);   // 0 = fully random
