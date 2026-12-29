@@ -1,12 +1,13 @@
 #include "PluginEditor.h"
+#include "WaveEditor.h"
 #include "BinaryData.h"
 
 namespace
 {
 // Dark theme: "ink" is the text colour, "card" the dark surface.
-const juce::Colour page_(0xff0e0d18), card(0xff17152a), ink(0xfff1f2f8), muted(0xff9a9db0),
-                   soft(0xff1b192c), track(0xff2a273d), blue(0xff9d86ff), violet(0xff8466f5),
-                   pink(0xff7c5cff);
+const juce::Colour page_(0xff050716), card(0xff0b1224), ink(0xffeaf6ff), muted(0xff8194b8),
+                   soft(0xff0e1930), track(0xff1b3150), blue(0xff25ddff), violet(0xffa45bff),
+                   pink(0xffff4fc8);
 
 enum Unit { percent, hertz, seconds, cents, rate, ratio, semitones, plain };
 
@@ -22,7 +23,74 @@ juce::String toText(int unit, double value)
 
 juce::ColourGradient brand(float left, float right)
 {
-    return juce::ColourGradient(juce::Colour(0xff7c5cff), left, 0.0f, juce::Colour(0xffa08cff), right, 0.0f, false);
+    return juce::ColourGradient(juce::Colour(0xffff4fc8), left, 0.0f,
+                                juce::Colour(0xff25ddff), right, 0.0f, false);
+}
+
+// Draw a quiet binary data field. The seed keeps each panel visually distinct.
+void drawBinaryField(juce::Graphics& g, juce::Rectangle<float> area, float opacity,
+                     float cellWidth = 19.0f, float cellHeight = 20.0f, int seed = 0)
+{
+    if (area.isEmpty()) return;
+    g.setFont(juce::Font(juce::FontOptions(8.5f, juce::Font::bold)));
+    const int columns = (int)(area.getWidth() / cellWidth) + 1;
+    const int rows = (int)(area.getHeight() / cellHeight) + 1;
+    for (int col = 0; col < columns; ++col)
+        for (int row = 0; row < rows; ++row)
+        {
+            const int hash = col * 37 + row * 19 + seed * 13 + (col * row % 17);
+            const bool one = (hash % 7) < 4;
+            const float depth = 0.30f + 0.70f * (float)((hash % 5) + 1) / 5.0f;
+            const auto colour = (one ? blue : violet).withAlpha(opacity * depth);
+            g.setColour(colour);
+            g.drawText(one ? "1" : "0",
+                       juce::Rectangle<int>((int)(area.getX() + col * cellWidth),
+                                            (int)(area.getY() + row * cellHeight),
+                                            (int)cellWidth, (int)cellHeight),
+                       juce::Justification::centred, false);
+        }
+}
+
+// Convert a label into a raster mask, then rebuild its visible pixels from 0/1 glyphs.
+void drawBinaryText(juce::Graphics& g, const juce::String& value, juce::Rectangle<int> area,
+                    float sourceSize, juce::Colour colour)
+{
+    const int w = juce::jmax(1, area.getWidth());
+    const int h = juce::jmax(1, area.getHeight());
+    juce::Image mask(juce::Image::ARGB, w, h, true);
+    {
+        juce::Graphics maskGraphics(mask);
+        maskGraphics.setColour(juce::Colours::white);
+        maskGraphics.setFont(juce::Font(juce::FontOptions(sourceSize, juce::Font::bold | juce::Font::italic)));
+        maskGraphics.drawFittedText(value, { 0, 0, w, h }, juce::Justification::centred, 1);
+    }
+
+    const int sx = juce::jmax(5, juce::roundToInt(sourceSize * 0.105f));
+    const int sy = juce::jmax(6, juce::roundToInt(sourceSize * 0.145f));
+    g.setFont(juce::Font(juce::FontOptions(juce::jmax(6.0f, sourceSize * 0.14f), juce::Font::bold)));
+    for (int y = 1; y < h; y += sy)
+        for (int x = 1; x < w; x += sx)
+        {
+            int coverage = 0;
+            for (int oy = 0; oy < sy; oy += juce::jmax(1, sy / 3))
+                for (int ox = 0; ox < sx; ox += juce::jmax(1, sx / 3))
+                    if (x + ox < w && y + oy < h)
+                        coverage = juce::jmax(coverage, (int)mask.getPixelAt(x + ox, y + oy).getAlpha());
+            if (coverage < 70) continue;
+            const auto digit = ((x / sx + y / sy) & 1) ? "1" : "0";
+            g.setColour(colour.withAlpha(juce::jlimit(0.35f, 1.0f, coverage / 255.0f)));
+            g.drawText(digit, area.getX() + x, area.getY() + y, sx + 1, sy + 1,
+                       juce::Justification::centred, false);
+        }
+}
+
+juce::String binaryByte(float normalised)
+{
+    const auto value = (unsigned int)juce::roundToInt(juce::jlimit(0.0f, 1.0f, normalised) * 255.0f);
+    juce::String result;
+    for (int bit = 7; bit >= 0; --bit)
+        result += ((value >> bit) & 1u) != 0u ? "1" : "0";
+    return result;
 }
 
 juce::File presetFolder()
@@ -71,19 +139,27 @@ void premiumPanel(juce::Graphics& g, juce::Rectangle<float> r, float corner)
 {
     juce::Path shape;
     shape.addRoundedRectangle(r, corner);
-    juce::DropShadow(juce::Colours::black.withAlpha(0.6f), 16, { 0, 7 }).drawForPath(g, shape);
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff1d1b29), 0.0f, r.getY(),
-                                          juce::Colour(0xff121119), 0.0f, r.getBottom(), false));
+    juce::DropShadow(juce::Colours::black.withAlpha(0.78f), 18, { 0, 8 }).drawForPath(g, shape);
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff111d37), 0.0f, r.getY(),
+                                          juce::Colour(0xff080d1b), 0.0f, r.getBottom(), false));
     g.fillPath(shape);
-    g.setColour(juce::Colour(0xff2c2a3f));
+    g.setColour(juce::Colour(0xff244266).withAlpha(0.9f));
     g.strokePath(shape, juce::PathStrokeType(1.0f));
-    g.setGradientFill(juce::ColourGradient(juce::Colours::transparentWhite, r.getX(), 0.0f,
-                                          juce::Colours::transparentWhite, r.getRight(), 0.0f, false));
-    juce::ColourGradient edge(juce::Colours::white.withAlpha(0.03f), r.getX(), 0.0f,
-                              juce::Colours::white.withAlpha(0.03f), r.getRight(), 0.0f, false);
-    edge.addColour(0.5, juce::Colours::white.withAlpha(0.16f));
+    {
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(shape);
+        drawBinaryField(g, r.reduced(7.0f), 0.075f, 21.0f, 22.0f,
+                        (int)r.getX() + (int)r.getY());
+    }
+    juce::ColourGradient edge(violet.withAlpha(0.0f), r.getX(), 0.0f,
+                              blue.withAlpha(0.0f), r.getRight(), 0.0f, false);
+    edge.addColour(0.48, blue.withAlpha(0.30f));
     g.setGradientFill(edge);
-    g.fillRect(r.getX() + corner, r.getY() + 1.0f, r.getWidth() - corner * 2.0f, 1.0f);
+    g.fillRect(r.getX() + corner, r.getY() + 1.0f, r.getWidth() - corner * 2.0f, 1.5f);
+    g.setColour(violet.withAlpha(0.45f));
+    g.fillRect(r.getX() + 13.0f, r.getBottom() - 2.0f, 34.0f, 1.0f);
+    g.setColour(blue.withAlpha(0.45f));
+    g.fillRect(r.getRight() - 47.0f, r.getBottom() - 2.0f, 34.0f, 1.0f);
 }
 
 void addTexture(juce::Graphics& g, const juce::Path& shape)
@@ -172,11 +248,11 @@ juce::Typeface::Ptr LOLLookAndFeel::getTypefaceForFont(const juce::Font& font)
 
 LOLLookAndFeel::LOLLookAndFeel()
 {
-    medium = juce::Typeface::createSystemTypefaceFor(BinaryData::inter_medium_otf, BinaryData::inter_medium_otfSize);
-    semibold = juce::Typeface::createSystemTypefaceFor(BinaryData::inter_semibold_otf, BinaryData::inter_semibold_otfSize);
+    medium = juce::Font(juce::FontOptions(14.0f)).getTypefacePtr();
+    semibold = juce::Font(juce::FontOptions(14.0f, juce::Font::bold)).getTypefacePtr();
     setColour(juce::ComboBox::backgroundColourId, soft);
     setColour(juce::ComboBox::textColourId, ink);
-    setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff302d47));
+    setColour(juce::ComboBox::outlineColourId, juce::Colour(0xff284365));
     setColour(juce::ComboBox::arrowColourId, muted);
     setColour(juce::PopupMenu::backgroundColourId, card);
     setColour(juce::PopupMenu::textColourId, ink);
@@ -200,71 +276,77 @@ LOLLookAndFeel::LOLLookAndFeel()
 void LOLLookAndFeel::drawRotarySlider(juce::Graphics& g, int x, int y, int width, int height,
                                       float position, float startAngle, float endAngle, juce::Slider& slider)
 {
-    if (slider.getProperties()["sprite"])
-    {
-        const auto area = slider.getLocalBounds().toFloat();
-        const auto c = area.getCentre();
-        const float u = area.getWidth() / 124.0f;
-        const float from = juce::MathConstants<float>::pi * 1.25f, to = juce::MathConstants<float>::pi * 2.75f;
-        const float angle = from + (float)slider.valueToProportionOfLength(slider.getValue()) * (to - from);
-        g.drawImage(juce::ImageCache::getFromMemory(BinaryData::knob_png, BinaryData::knob_pngSize),
-                    juce::Rectangle<float>(80.0f * u, 80.0f * u).withCentre(c));
-        juce::Path track, value;
-        track.addCentredArc(c.x, c.y, 50.0f * u, 50.0f * u, 0.0f, from, to, true);
-        value.addCentredArc(c.x, c.y, 50.0f * u, 50.0f * u, 0.0f, from, juce::jmax(from + 0.12f, angle), true);
-        g.setColour(juce::Colour(0x506a5a9a));
-        g.strokePath(track, juce::PathStrokeType(8.0f * u));
-        const std::pair<float, juce::uint32> glow[] = { { 18.0f, 0x2a7a1cff }, { 12.0f, 0x608a2cff }, { 8.0f, 0xff8b45ff }, { 3.0f, 0xffdcc4ff } };
-        for (const auto& layer : glow)
-        {
-            g.setColour(juce::Colour(layer.second));
-            g.strokePath(value, juce::PathStrokeType(layer.first * u));
-        }
-        g.setColour(juce::Colour(0xffe9dfff));
-        g.drawLine({ c.getPointOnCircumference(20.0f * u, angle), c.getPointOnCircumference(33.0f * u, angle) }, 4.0f * u);
-        return;
-    }
     const auto area = juce::Rectangle<int>(x, y, width, height).toFloat();
     const auto centre = area.getCentre();
     const float radius = juce::jmin(area.getWidth(), area.getHeight()) * 0.5f - 3.0f;
-    const float faceRadius = juce::jmax(1.0f, radius - 6.0f);
+    const float faceRadius = juce::jmax(5.0f, radius - 11.0f);
     const auto face = juce::Rectangle<float>(faceRadius * 2.0f, faceRadius * 2.0f).withCentre(centre);
+
     juce::Path disc;
     disc.addEllipse(face);
-    juce::DropShadow(juce::Colours::black.withAlpha(0.75f), 11, { 0, 6 }).drawForPath(g, disc);
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff66627c), 0.0f, face.getY(),
-                                          juce::Colour(0xff0d0c13), 0.0f, face.getBottom(), false));
+    juce::DropShadow(juce::Colours::black.withAlpha(0.82f), 13, { 0, 7 }).drawForPath(g, disc);
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff263550), 0.0f, face.getY(),
+                                          juce::Colour(0xff050914), 0.0f, face.getBottom(), false));
     g.fillEllipse(face);
-    const auto cap = face.reduced(faceRadius * 0.13f);
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff201f2a), 0.0f, cap.getY(),
-                                          juce::Colour(0xff34323f), 0.0f, cap.getBottom(), false));
-    g.fillEllipse(cap);
-    for (float ring = 3.0f; ring < cap.getWidth() * 0.5f - 1.0f; ring += 2.5f)
+    g.setColour(juce::Colour(0xff466080).withAlpha(0.55f));
+    g.drawEllipse(face, 1.2f);
+
+    const juce::PathStrokeType arcStroke(4.0f, juce::PathStrokeType::curved,
+                                         juce::PathStrokeType::rounded);
+    juce::Path fullArc, activeArc;
+    fullArc.addCentredArc(centre.x, centre.y, radius - 2.0f, radius - 2.0f,
+                          0.0f, startAngle, endAngle, true);
+    g.setColour(track.withAlpha(0.95f));
+    g.strokePath(fullArc, arcStroke);
+    activeArc.addCentredArc(centre.x, centre.y, radius - 2.0f, radius - 2.0f,
+                            0.0f, startAngle, juce::jmax(startAngle + 0.08f,
+                            startAngle + position * (endAngle - startAngle)), true);
+    g.setColour(violet.withAlpha(0.22f));
+    g.strokePath(activeArc, juce::PathStrokeType(9.0f, juce::PathStrokeType::curved,
+                                                 juce::PathStrokeType::rounded));
+    g.setGradientFill(brand(centre.x - radius, centre.x + radius));
+    g.strokePath(activeArc, arcStroke);
+
+    // The scale itself is made from binary glyphs, not ordinary tick marks.
+    const int digits = juce::jlimit(12, 28, juce::roundToInt(radius * 0.56f));
+    g.setFont(juce::Font(juce::FontOptions(juce::jmax(5.5f, radius * 0.14f), juce::Font::bold)));
+    for (int i = 0; i < digits; ++i)
     {
-        g.setColour(juce::Colours::white.withAlpha(0.03f));
-        g.drawEllipse(centre.x - ring, centre.y - ring, ring * 2.0f, ring * 2.0f, 0.8f);
+        const float t = (float)i / (float)(digits - 1);
+        const float angle = startAngle + t * (endAngle - startAngle);
+        const auto p = centre.getPointOnCircumference(radius - 1.0f, angle);
+        const bool lit = t <= position + 0.0001f;
+        g.setColour((i % 3 == 0 ? violet : blue).withAlpha(lit ? 1.0f : 0.34f));
+        g.drawText((i & 1) ? "1" : "0",
+                   juce::Rectangle<float>(p.x - 5.0f, p.y - 6.5f, 10.0f, 13.0f),
+                   juce::Justification::centred, false);
     }
 
-    const juce::PathStrokeType stroke(3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
-    const float angle = startAngle + position * (endAngle - startAngle);
-    juce::Path full, filled;
-    full.addCentredArc(centre.x, centre.y, radius, radius, 0.0f, startAngle, endAngle, true);
-    g.setColour(track);
-    g.strokePath(full, stroke);
-    filled.addCentredArc(centre.x, centre.y, radius, radius, 0.0f, startAngle,
-                         juce::jmax(startAngle + 0.12f, angle), true);
-    g.setColour(juce::Colour(0x338466f5));
-    g.strokePath(filled, juce::PathStrokeType(7.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-    g.setGradientFill(brand(centre.x - radius, centre.x + radius));
-    g.strokePath(filled, stroke);
+    const auto cap = face.reduced(faceRadius * 0.15f);
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff1b2942), 0.0f, cap.getY(),
+                                          juce::Colour(0xff09101e), 0.0f, cap.getBottom(), false));
+    g.fillEllipse(cap);
+    g.setColour(blue.withAlpha(0.16f));
+    g.drawEllipse(cap.reduced(3.0f), 1.0f);
+    g.setColour(violet.withAlpha(0.12f));
+    g.drawEllipse(cap.reduced(8.0f), 1.0f);
 
+    const float angle = startAngle + position * (endAngle - startAngle);
+    g.setColour(blue.withAlpha(0.18f));
+    g.drawLine({ centre.getPointOnCircumference(faceRadius * 0.28f, angle),
+                 centre.getPointOnCircumference(faceRadius * 0.78f, angle) }, 7.0f);
     g.setColour(ink);
-    g.drawLine({ centre.getPointOnCircumference(faceRadius * 0.42f, angle),
-                 centre.getPointOnCircumference(faceRadius * 0.8f, angle) }, 3.0f);
+    g.drawLine({ centre.getPointOnCircumference(faceRadius * 0.28f, angle),
+                 centre.getPointOnCircumference(faceRadius * 0.78f, angle) }, 2.2f);
+    g.setFont(juce::Font(juce::FontOptions(8.0f, juce::Font::bold)));
+    g.setColour(blue.withAlpha(0.92f));
+    g.drawText("01", face.toNearestInt().reduced(10, 0), juce::Justification::centred, false);
+
     if ((bool)slider.getProperties()["locked"])
     {
         g.setColour(pink);
-        g.fillEllipse(juce::Rectangle<float>(10.0f, 10.0f).withCentre(centre));
+        g.drawText("01", juce::Rectangle<float>(centre.x - 10.0f, centre.y - 5.0f, 20.0f, 10.0f),
+                   juce::Justification::centred, false);
     }
 }
 
@@ -286,18 +368,19 @@ void LOLLookAndFeel::drawButtonBackground(juce::Graphics& g, juce::Button& butto
     juce::Path shape;
     shape.addRoundedRectangle(area, 8.0f);
     juce::DropShadow(juce::Colours::black.withAlpha(0.55f), 7, { 0, down ? 1 : 3 }).drawForPath(g, shape);
-    auto fill = juce::Colour(on && ! tab ? 0xff6a4ce0 : on ? 0xff252140 : 0xff1a1829);
+    auto fill = on && !tab ? juce::Colour(0xff39255f)
+                           : on ? juce::Colour(0xff122d46) : juce::Colour(0xff0b1427);
     if (over) fill = fill.brighter(0.15f);
     if (down) fill = fill.darker(0.3f);
     g.setGradientFill(juce::ColourGradient(fill.brighter(0.25f), 0.0f, area.getY(), fill.darker(0.2f), 0.0f, area.getBottom(), false));
     g.fillPath(shape);
-    g.setColour(juce::Colour(on ? 0xff8f74ff : 0xff302d47));
+    g.setColour(on ? blue : juce::Colour(0xff284365));
     g.strokePath(shape, juce::PathStrokeType(1.0f));
     g.setColour(juce::Colours::white.withAlpha(on ? 0.22f : 0.09f));
     g.fillRect(area.getX() + 8.0f, area.getY() + 1.0f, area.getWidth() - 16.0f, 1.0f);
     if (tab && on)
     {
-        g.setColour(juce::Colour(0xff9d86ff));
+        g.setColour(violet);
         g.fillRoundedRectangle(area.getX() + 16.0f, area.getBottom() - 3.0f, area.getWidth() - 32.0f, 2.0f, 1.0f);
     }
     if (button.getProperties()["purple"] && button.getProperties().contains("icon"))
@@ -314,7 +397,7 @@ void LOLLookAndFeel::drawButtonText(juce::Graphics& g, juce::TextButton& b, bool
         juce::LookAndFeel_V4::drawButtonText(g, b, over, down);
         return;
     }
-    g.setColour(juce::Colour(0xffd9c2ff).withAlpha(b.isEnabled() ? 1.0f : 0.4f));
+    g.setColour(ink.withAlpha(b.isEnabled() ? 1.0f : 0.4f));
     g.setFont(juce::Font(juce::FontOptions(14.0f)));
     g.drawFittedText(b.getButtonText(), b.getLocalBounds().withTrimmedLeft(28).withTrimmedRight(4),
                      juce::Justification::centred, 1);
@@ -377,21 +460,23 @@ void LOLGraph::paint(juce::Graphics& g)
 
     const auto area = getLocalBounds().toFloat().reduced(12.0f);
     const auto frame = getLocalBounds().toFloat().reduced(1.0f);
-    g.setColour(juce::Colour(0x169a80ff));
+    g.setColour(blue.withAlpha(0.10f));
     for (float x = 34.0f; x < frame.getRight(); x += 34.0f) g.drawVerticalLine((int)x, 2.0f, frame.getBottom());
     for (float y = 27.0f; y < frame.getBottom(); y += 27.0f) g.drawHorizontalLine((int)y, 2.0f, frame.getRight());
+    drawBinaryField(g, frame.reduced(3.0f), 0.13f, 17.0f, 19.0f, (int)type * 31 + 4);
 
     auto handle = [&g](juce::Point<float> p, juce::Colour colour)
     {
-        const auto dot = juce::Rectangle<float>(15.0f, 15.0f).withCentre(p);
-        g.setColour(colour.withAlpha(0.3f));
-        g.fillEllipse(dot.expanded(2.0f));
-        g.setColour(juce::Colour(0xff15141f));
+        const auto dot = juce::Rectangle<float>(13.0f, 13.0f).withCentre(p);
+        g.setColour(colour.withAlpha(0.22f));
+        g.fillEllipse(dot.expanded(5.0f));
+        g.setColour(juce::Colour(0xff07101e));
         g.fillEllipse(dot);
-        g.setColour(juce::Colours::white);
-        g.fillEllipse(dot.reduced(5.0f));
         g.setColour(colour);
-        g.drawEllipse(dot.reduced(1.0f), 2.0f);
+        g.drawEllipse(dot.reduced(1.0f), 1.8f);
+        g.setFont(juce::Font(juce::FontOptions(7.0f, juce::Font::bold)));
+        g.setColour(ink);
+        g.drawText("01", dot.toNearestInt(), juce::Justification::centred, false);
     };
     // Gradient area under a curve, then the curve itself.
     auto plot = [&g, &frame](const juce::Path& curve, float left, float right)
@@ -406,7 +491,7 @@ void LOLGraph::paint(juce::Graphics& g)
         g.fillPath(fill);
         g.setGradientFill(brand(left, right));
         g.strokePath(curve, juce::PathStrokeType(2.5f));
-        g.setColour(juce::Colour(0x407a2cff));
+        g.setColour(violet.withAlpha(0.28f));
         g.strokePath(curve, juce::PathStrokeType(8.0f));
     };
 
@@ -442,10 +527,10 @@ void LOLGraph::paint(juce::Graphics& g)
             fill.lineTo(top.getCurrentPosition().x, base);
             fill.lineTo(frame.getX(), base);
             fill.closeSubPath();
-            g.setGradientFill(juce::ColourGradient(juce::Colour(0xe67a2cff), 0.0f, base - height * 0.8f,
-                                                  juce::Colour(0x332a0a80), 0.0f, base, false));
+            g.setGradientFill(juce::ColourGradient(blue.withAlpha(0.55f), 0.0f, base - height * 0.8f,
+                                                  violet.withAlpha(0.04f), 0.0f, base, false));
             g.fillPath(fill);
-            const std::pair<float, juce::uint32> glow[] = { { 7.0f, 0x358a3cff }, { 3.5f, 0x709a50ff }, { 1.4f, 0xffdcc0ff } };
+            const std::pair<float, juce::uint32> glow[] = { { 7.0f, 0x55a45bff }, { 3.5f, 0xb325ddff }, { 1.4f, 0xffeaf6ff } };
             for (const auto& layer : glow)
             {
                 g.setColour(juce::Colour(layer.second));
@@ -461,7 +546,7 @@ void LOLGraph::paint(juce::Graphics& g)
             {
                 const float left = juce::jmax(last + 19.0f, frame.getX() + 3.0f + frame.getWidth() * starts[z] / length);
                 last = left;
-                g.setColour(juce::Colour(0xff7a3cff));
+                g.setColour(z % 2 == 0 ? violet : blue);
                 if (z == 1 || z == 3) g.fillRect(left, frame.getY() + 4.0f, 1.5f, frame.getHeight() - 8.0f);
                 g.fillRoundedRectangle(left, base - 18.0f, 15.0f, 16.0f, 3.0f);
                 g.setColour(juce::Colours::white);
@@ -469,7 +554,7 @@ void LOLGraph::paint(juce::Graphics& g)
                 g.drawText(names[z], juce::Rectangle<float>(left, base - 18.0f, 15.0f, 16.0f), juce::Justification::centred);
             }
             const float head = frame.getX() + frame.getWidth() * phase;
-            g.setColour(juce::Colour(0x408a3cff));
+            g.setColour(blue.withAlpha(0.25f));
             g.fillRect(head - 4.0f, frame.getY(), 8.0f, frame.getHeight());
             g.setColour(juce::Colours::white);
             g.fillRect(head - 1.0f, frame.getY(), 2.0f, frame.getHeight());
@@ -687,11 +772,23 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
         slider.updateText();
     }
 
-    shapeA.addItemList({ "Sine", "Saw", "Square", "Triangle", "Bright" }, 1);
-    shapeB.addItemList({ "Sine", "Saw", "Square", "Triangle", "Bright" }, 1);
-    shapeC.addItemList({ "Sine", "Saw", "Square", "Triangle", "Bright" }, 1);
+    shapeA.addItemList({ "Sine", "Saw", "Square", "Triangle", "Bright", "Custom" }, 1);
+    shapeB.addItemList({ "Sine", "Saw", "Square", "Triangle", "Bright", "Custom" }, 1);
+    shapeC.addItemList({ "Sine", "Saw", "Square", "Triangle", "Bright", "Custom" }, 1);
     for (auto* combo : { &shapeA, &shapeB, &shapeC, &presetBox })
         addAndMakeVisible(*combo);
+    addAndMakeVisible(waveEditorButton);
+    waveEditorButton.setButtonText("WAVE");
+    waveEditorButton.onClick = [this]
+    {
+        juce::DialogWindow::LaunchOptions options;
+        options.dialogTitle = "LOL Wave Editor";
+        options.dialogBackgroundColour = juce::Colour(0xff080d1b);
+        options.content.setOwned(new LOLWaveEditor(audioProcessor));
+        options.useNativeTitleBar = true;
+        options.resizable = true;
+        options.launchAsync();
+    };
     shapeAAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
         audioProcessor.parameters, "SHAPE_A", shapeA);
     shapeBAttachment = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment>(
@@ -848,9 +945,8 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
     addChildComponent(newRandomButton);
     newRandomButton.onClick = [this] { presetBox.setSelectedItemIndex(juce::Random::getSystemRandom().nextInt(presetBox.getNumItems())); };
     for (auto& k : knobs)
+        if (k->page == 0)
         {
-            const int centre = k->slider.getBounds().getCentreX();
-            k->slider.getProperties().set("panel", centre < 370 ? 0 : centre < 720 ? 1 : 2);
             k->slider.getProperties().set("sprite", true);
             k->slider.setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
         }
@@ -945,8 +1041,9 @@ void LOLAudioProcessorEditor::showPage(int newPage)
 {
     page = newPage;
     const bool purple = page == 4 || page == 0;
-    shapeA.setVisible(page != 4);
-    shapeB.setVisible(page != 4);
+    waveEditorButton.setVisible(page == 0);
+    shapeA.setVisible(page == 0 || page == 3);
+    shapeB.setVisible(page == 0 || page == 3);
     shapeC.setVisible(page == 0);
     const int icons[] = { 10, 11, 12, 13, 19 };
     for (int i = 0; i < 5; ++i)
@@ -1004,20 +1101,20 @@ void LOLAudioProcessorEditor::showPage(int newPage)
                                         &previousButton, &nextButton, &newRandomButton, &randomFilterButton };
     for (auto& b : tabs)          ghosts.push_back(&b);
     for (auto& b : filterButtons) ghosts.push_back(&b);
-    for (auto* b : ghosts)        b->getProperties().set("ghost", true);
+    for (auto* b : ghosts)        b->getProperties().set("ghost", page == 0);
     for (auto* box : { &shapeA, &shapeB, &shapeC, &presetBox })
         for (int id : { (int)juce::ComboBox::backgroundColourId, (int)juce::ComboBox::outlineColourId, (int)juce::ComboBox::arrowColourId })
         {
-            if (page == 0) box->setColour(id, id == (int)juce::ComboBox::arrowColourId ? juce::Colour(0xffe6dcff)
+            if (page == 0) box->setColour(id, id == (int)juce::ComboBox::arrowColourId ? juce::Colour(0xffd9f6ff)
                                                                                         : juce::Colours::transparentBlack);
             else           box->removeColour(id);
         }
     for (int i = 0; i < 4; ++i)
     {
-        macros[(size_t)i].getProperties().set("sprite", true);
-        macros[(size_t)i].setVisible(page != 4);
-        macroLabels[(size_t)i].setVisible(false);
+        macros[(size_t)i].getProperties().set("sprite", page == 0);
+        macroLabels[(size_t)i].setVisible(page != 0);
     }
+    if (page == 0)
     {
         auto at = [](int x, int y, int w, int h)
         {
@@ -1051,34 +1148,6 @@ void LOLAudioProcessorEditor::showPage(int newPage)
                 k->slider.setBounds(at(x - 62, 503, 124, 124));
                 k->label.setVisible(false);
             }
-        for (juce::Component* c : { (juce::Component*)&shapeA, (juce::Component*)&shapeB, (juce::Component*)&shapeC })
-            c->setVisible(page == 0);
-        for (juce::Component* c : { (juce::Component*)&presetBox, (juce::Component*)&previousButton, (juce::Component*)&nextButton })
-            c->setVisible(page != 4);
-        presetBox.setColour(juce::ComboBox::backgroundColourId, juce::Colours::transparentBlack);
-        presetBox.setColour(juce::ComboBox::outlineColourId, juce::Colours::transparentBlack);
-        const int left[] = { 41, 643, 1141 }, width[] = { 582, 478, 489 };
-        for (int p = 0; p < 3 && page >= 1 && page <= 3; ++p)
-        {
-            std::vector<decltype(knobs.front().get())> group;
-            for (auto& k : knobs)
-                if (k->page == page && (int)k->slider.getProperties()["panel"] == p)
-                    group.push_back(k.get());
-            for (int i = 0; i < (int)group.size(); ++i)
-            {
-                const int cell = width[p] / (int)group.size(), cx = left[p] + cell * i + cell / 2;
-                group[(size_t)i]->slider.setBounds(at(cx - 58, 508, 116, 116));
-                group[(size_t)i]->label.setBounds(at(cx - 65, 620, 130, 28));
-                group[(size_t)i]->label.setColour(juce::Label::textColourId, juce::Colours::white);
-            }
-        }
-        syncButton.setBounds(at(500, 442, 108, 44));
-        lfo2Target.setBounds(at(930, 446, 174, 38));
-        distType.setBounds(at(930, 446, 174, 38));
-        slope.setBounds(at(1440, 446, 174, 38));
-        arpMode.setBounds(at(690, 209, 200, 38));
-        arpRate.setBounds(at(900, 209, 140, 38));
-        arpOctaves.setBounds(at(1050, 209, 140, 38));
         const int macroX[] = { 318, 655, 1008, 1366 };
         for (int i = 0; i < 4; ++i)
             macros[(size_t)i].setBounds(at(macroX[i] - 62, 725, 124, 124));
@@ -1089,7 +1158,7 @@ void LOLAudioProcessorEditor::showPage(int newPage)
     }
     if (browser)
     {
-        const double ratio = 1672.0 / 941.0;
+        const double ratio = page == 4 || page == 0 ? 1672.0 / 941.0 : 1100.0 / 700.0;
         getConstrainer()->setFixedAspectRatio(ratio);
         const int wanted = juce::roundToInt(getWidth() / ratio);
         browser->setVisible(page == 4);
@@ -1248,18 +1317,6 @@ void LOLAudioProcessorEditor::useSample(const juce::File& file)
 
 void LOLAudioProcessorEditor::timerCallback()
 {
-    {
-        float now = 0.0f, weight = 1.0f;
-        for (auto* parameter : audioProcessor.getParameters())
-            now += parameter->getValue() * (weight += 0.618f);
-        if (std::abs(now - paintKey) > 0.0001f)
-        {
-            paintKey = now;
-            repaint();
-        }
-        if (page >= 1 && page <= 3)
-            repaint(juce::Rectangle<int>(36, 162, 1030, 108) * ((float)getWidth() / 1100.0f));
-    }
     if (page == 0)
     {
         float key = 0.0f, weight = 1.0f;
@@ -2111,11 +2168,12 @@ void LOLAudioProcessorEditor::drawWaveform(juce::Graphics& g)
     frame.addRoundedRectangle(screen, 22.0f);
     g.reduceClipRegion(frame);
 
-    g.setColour(juce::Colour(0xff0c0f0f));
+    g.setColour(juce::Colour(0xff070b17));
     g.fillRect(screen);
 
     // Silk lines: one bright line and many faint ones, all following the real output.
-    const juce::Colour mint(0xff9d86ff), sky(0xff7c5cff);
+    drawBinaryField(g, screen.reduced(5.0f), 0.12f, 18.0f, 18.0f, 29);
+    const juce::Colour mint(0xff25ddff), sky(0xffa45bff);
     juce::ColourGradient silk(mint.withAlpha(0.0f), 50.0f, 0.0f, sky.withAlpha(0.0f), 1050.0f, 0.0f, false);
     silk.addColour(0.25, mint);
     silk.addColour(0.75, sky);
@@ -2154,6 +2212,18 @@ void LOLAudioProcessorEditor::drawWaveform(juce::Graphics& g)
         g.strokePath(path, juce::PathStrokeType(front ? 2.2f : 0.9f, juce::PathStrokeType::curved,
                                                 juce::PathStrokeType::rounded));
     }
+
+    // Small binary samples sit directly on the live signal line.
+    g.setFont(juce::Font(juce::FontOptions(8.0f, juce::Font::bold)));
+    for (int i = 0; i < points; i += 8)
+    {
+        const float t = (float)i / (float)(points - 1);
+        const float envelope = std::pow(juce::jmax(0.0f, std::sin(juce::MathConstants<float>::pi * t)), 1.5f);
+        const float y = 216.0f - (40.0f + 26.0f * glow) * envelope * (0.75f * shownLine[(size_t)i] + 0.1f * std::sin(t * 11.0f - idlePhase));
+        g.setColour((i % 16 == 0 ? violet : blue).withAlpha(0.88f));
+        g.drawText((i / 8) & 1 ? "1" : "0", (int)(50.0f + 1000.0f * t) - 4,
+                   (int)y - 7, 9, 12, juce::Justification::centred, false);
+    }
 }
 
 
@@ -2161,10 +2231,98 @@ void LOLAudioProcessorEditor::drawBackdrop(juce::Graphics& g)
 {
     g.fillAll(page_);
     g.addTransform(juce::AffineTransform::scale(uiScale));
-    const auto picture = page == 0 ? juce::ImageCache::getFromMemory(BinaryData::sound_bg_png, BinaryData::sound_bg_pngSize)
-                       : page == 4 ? juce::ImageCache::getFromMemory(BinaryData::list_bg_jpg, BinaryData::list_bg_jpgSize)
-                                   : juce::ImageCache::getFromMemory(BinaryData::pages_bg_jpg, BinaryData::pages_bg_jpgSize);
-    g.drawImage(picture, { 0.0f, 0.0f, 1100.0f, 619.0f });
+
+    // Quiet binary rain over the whole instrument, strongest near the edges.
+    drawBinaryField(g, { 0.0f, 0.0f, 1100.0f, 700.0f }, 0.105f, 18.0f, 20.0f, 17 + page * 9);
+
+    const juce::Colour glowA = violet, glowB = blue;
+    const std::pair<juce::Point<float>, juce::Colour> glows[] = {
+        { { 60.0f, 110.0f }, glowA }, { { 1040.0f, 125.0f }, glowB },
+        { { 830.0f, 675.0f }, glowA }
+    };
+    for (const auto& item : glows)
+    {
+        g.setGradientFill(juce::ColourGradient(item.second.withAlpha(0.22f), item.first.x, item.first.y,
+                                              item.second.withAlpha(0.0f), item.first.x + 300.0f, item.first.y, true));
+        g.fillEllipse(item.first.x - 300.0f, item.first.y - 300.0f, 600.0f, 600.0f);
+    }
+
+    // A compact header plate. The logo's strokes are literally built out of 0s and 1s.
+    premiumPanel(g, { 18.0f, 4.0f, 1064.0f, 104.0f }, 14.0f);
+    drawBinaryText(g, "LOL", { 27, 4, 190, 75 }, 66.0f, blue);
+    g.setColour(violet.withAlpha(0.9f));
+    g.fillRect(30.0f, 91.0f, 38.0f, 2.0f);
+    g.setColour(blue.withAlpha(0.9f));
+    g.fillRect(176.0f, 91.0f, 38.0f, 2.0f);
+    g.setColour(violet.withAlpha(0.65f));
+    g.drawLine(236.0f, 14.0f, 236.0f, 94.0f, 1.0f);
+    g.setFont(juce::Font(juce::FontOptions(9.0f, juce::Font::bold)));
+    for (int i = 0; i < 38; ++i)
+    {
+        g.setColour((i % 2 == 0 ? blue : violet).withAlpha(0.46f));
+        g.drawText((i % 2 == 0) ? "0" : "1", 260 + i * 19, 13, 14, 14, juce::Justification::centred, false);
+    }
+    if (page != 4)
+    {
+        g.setColour(muted);
+        g.setFont(juce::Font(juce::FontOptions(11.0f, juce::Font::bold)).withExtraKerningFactor(0.12f));
+        g.drawText("TYPE", 958, 26, 48, 22, juce::Justification::centredLeft);
+        g.setColour(blue.withAlpha(0.75f));
+        g.drawText("01  /  10", 963, 52, 94, 15, juce::Justification::centredLeft);
+    }
+
+    auto panel = [&g](int x, int y, int w, int h, const char* title)
+    {
+        const juce::Rectangle<float> area((float)x, (float)y, (float)w, (float)h);
+        premiumPanel(g, area, 12.0f);
+        g.setColour(ink);
+        g.setFont(juce::Font(juce::FontOptions(16.0f, juce::Font::bold)));
+        if (title != nullptr && *title != '\0')
+            g.drawText(juce::String::fromUTF8(title), x + 16, y + 10, w - 32, 22,
+                       juce::Justification::centredLeft);
+        g.setColour(violet.withAlpha(0.55f));
+        g.fillRect((float)x + 15.0f, (float)y + 37.0f, 28.0f, 1.2f);
+        g.setColour(blue.withAlpha(0.55f));
+        g.fillRect((float)x + 48.0f, (float)y + 37.0f, 18.0f, 1.2f);
+    };
+
+    panel(28, 564, 1044, 120, "");
+    if (page != 0 && page != 4)
+    {
+        g.setColour(violet);
+        g.setFont(juce::Font(juce::FontOptions(12.0f, juce::Font::bold)));
+        g.drawText("MACROS  /  0101", 44, 567, 140, 16, juce::Justification::centredLeft);
+    }
+
+    if (page == 0)
+    {
+        panel(28, 126, 420, 218, "");
+        panel(460, 126, 612, 218, "TIMBRE");
+        panel(28, 356, 572, 196, "FILTER");
+        panel(612, 356, 460, 196, "ADSR ENVELOPE");
+        g.setFont(juce::Font(juce::FontOptions(17.0f, juce::Font::bold)));
+        drawBinaryText(g, "A", { 38, 141, 34, 34 }, 20.0f, blue);
+        drawBinaryText(g, "B", { 166, 141, 34, 34 }, 20.0f, violet);
+        drawBinaryText(g, "C", { 300, 141, 34, 34 }, 20.0f, pink);
+    }
+    else if (page == 1)
+    {
+        panel(28, 322, 330, 226, "01  /  FILTER LFO");
+        panel(376, 322, 312, 226, "02  /  LFO 2");
+        panel(706, 322, 366, 226, "03  /  MODULATION");
+    }
+    else if (page == 3)
+    {
+        panel(28, 322, 330, 226, "01  /  OSC SHAPE");
+        panel(376, 322, 330, 226, "02  /  DRIVE");
+        panel(724, 322, 348, 226, "03  /  DYNAMICS");
+    }
+    else if (page == 2)
+    {
+        panel(28, 322, 348, 226, "01  /  SATURATION");
+        panel(390, 322, 316, 226, "02  /  HARMONICS");
+        panel(724, 322, 348, 226, "03  /  SPACE");
+    }
 }
 
 void LOLAudioProcessorEditor::drawPowerPictures(juce::Graphics& g)
@@ -2247,32 +2405,15 @@ void LOLAudioProcessorEditor::paintSound(juce::Graphics& g)
     g.addTransform(juce::AffineTransform::scale((float)getWidth() / 1672.0f));
     auto text = [&g](const juce::String& words, float cx, float cy, float size)
     {
-        g.setColour(juce::Colour(0xfff1ecff));
+        g.setColour(juce::Colour(0xffeaf6ff));
         g.setFont(juce::Font(juce::FontOptions(size)));
         g.drawText(words, juce::Rectangle<float>(cx - 90.0f, cy - 16.0f, 180.0f, 32.0f), juce::Justification::centred);
     };
-    if (page != 4)
-    {
-        text("<", 1350.0f, 228.0f, 22.0f);
-        text(">", 1586.0f, 228.0f, 22.0f);
-    }
-    if (page > 0)   // light up the current tab
-    {
-        const float tx[] = { 313, 564, 810, 1057, 1313 }, tw[] = { 234, 227, 229, 237, 269 };
-        const juce::Rectangle<float> r(tx[page], 134.0f, tw[page], 58.0f);
-        g.setColour(juce::Colour(0x407a2cff));
-        g.fillRoundedRectangle(r.expanded(5.0f), 17.0f);
-        g.setColour(juce::Colour(0x555a1ee0));
-        g.fillRoundedRectangle(r, 13.0f);
-        g.setColour(juce::Colour(0xffb98cff));
-        g.drawRoundedRectangle(r, 13.0f, 2.0f);
-        g.fillRect(r.getX() + 22.0f, r.getBottom() - 3.0f, r.getWidth() - 44.0f, 3.0f);
-    }
+    text("<", 1350.0f, 228.0f, 22.0f);
+    text(">", 1586.0f, 228.0f, 22.0f);
     const char* types[] = { "All", "Bass", "Dubstep", "Lead", "Pad", "Pluck", "Keys", "FX", "Synth" };
     text(types[juce::jlimit(0, 8, generateType)], 1581.0f, 64.0f, 24.0f);
 
-    if (page == 0)
-    {
     const float fx[] = { 660, 748, 834, 918, 1007 }, fw[] = { 73, 74, 72, 76, 96 };
     const char* filters[] = { "Low", "Band", "High", "Notch", "Formant" };
     const int active = juce::roundToInt(audioProcessor.parameters.getRawParameterValue("FILTER_TYPE")->load());
@@ -2281,57 +2422,33 @@ void LOLAudioProcessorEditor::paintSound(juce::Graphics& g)
         const juce::Rectangle<float> r(fx[i], 489.0f, fw[i], 36.0f);
         if (i == active)
         {
-            g.setColour(juce::Colour(0x667a2cff));
+            g.setColour(violet.withAlpha(0.32f));
             g.fillRoundedRectangle(r.expanded(4.0f), 13.0f);
-            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff5a1ee0), 0.0f, r.getY(), juce::Colour(0xff25085f), 0.0f, r.getBottom(), false));
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff43236f), 0.0f, r.getY(),
+                                                  juce::Colour(0xff0c2442), 0.0f, r.getBottom(), false));
             g.fillRoundedRectangle(r, 10.0f);
-            g.setColour(juce::Colour(0xffb98cff));
+            g.setColour(blue);
             g.drawRoundedRectangle(r, 10.0f, 2.0f);
         }
         text(filters[i], r.getCentreX(), r.getCentreY(), 21.0f);
     }
-    }
-    if (page >= 1 && page <= 3)
-    {
-        const char* pages[] = { "MOTION", "FX", "POWER" };
-        const char* panels[3][3] = { { "FILTER LFO", "LFO 2", "MOTION" }, { "DISTORTION", "HARMONICS", "SPACE" },
-                                     { "OSCILLATOR", "DISTORTION", "OTT & FILTER" } };
-        g.setColour(juce::Colour(0xfff1ecff));
-        g.setFont(juce::Font(juce::FontOptions(22.0f, juce::Font::bold)));
-        g.drawText(pages[page - 1], 62, 212, 300, 32, juce::Justification::centredLeft);
-        const int px[] = { 62, 664, 1162 };
-        for (int i = 0; i < 3; ++i)
-            g.drawText(panels[page - 1][i], px[i], 448, 300, 32, juce::Justification::centredLeft);
-        juce::Path wave;
-        for (int i = 0; i < 160; ++i)
-        {
-            const float x = 72.0f + (float)i * 1528.0f / 159.0f, y = 326.0f - shownLine[(size_t)i] * 95.0f;
-            if (i == 0) wave.startNewSubPath(x, y);
-            else        wave.lineTo(x, y);
-        }
-        const std::pair<float, juce::uint32> glow[] = { { 14.0f, 0x307a2cff }, { 7.0f, 0x668a3cff }, { 2.5f, 0xffdcc0ff } };
-        for (const auto& layer : glow)
-        {
-            g.setColour(juce::Colour(layer.second));
-            g.strokePath(wave, juce::PathStrokeType(layer.first));
-        }
-    }
     for (auto& k : knobs)
-        if (k->page == page)
+        if (k->page == 0)
         {
             const float cx = (float)k->slider.getBounds().getCentreX() * 1672.0f / 1100.0f;
-            text(k->slider.getTextFromValue(k->slider.getValue()), cx, 661.0f, 22.0f);
+            text(binaryByte((float)k->slider.valueToProportionOfLength(k->slider.getValue())), cx, 661.0f, 18.0f);
         }
     const float mx[] = { 317, 655, 1008, 1366 };
-    for (int i = 0; i < 4 && page < 4; ++i)
-        text(juce::String(macros[(size_t)i].getValue(), 2), mx[i], 877.0f, 22.0f);
+    for (int i = 0; i < 4; ++i)
+        text(binaryByte((float)macros[(size_t)i].getValue()), mx[i], 877.0f, 18.0f);
     const char* ids[] = { "ATTACK", "DECAY", "SUSTAIN", "RELEASE" };
     const float ax[] = { 1210, 1329, 1456, 1569 };
-    for (int i = 0; i < 4 && page == 0; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         const float v = audioProcessor.parameters.getRawParameterValue(ids[i])->load();
-        text(i == 2 ? juce::String(juce::roundToInt(v * 100.0f)) + " %" : juce::String(juce::roundToInt(v * 1000.0f)) + " ms",
-             ax[i], 665.0f, 21.0f);
+        auto* parameter = audioProcessor.parameters.getParameter(ids[i]);
+        const float normalised = parameter != nullptr ? parameter->convertTo0to1(v) : 0.0f;
+        text(binaryByte(normalised), ax[i], 665.0f, 18.0f);
     }
 }
 
@@ -2350,17 +2467,28 @@ void LOLAudioProcessorEditor::paint(juce::Graphics& g)
         backdropPage = page;
     }
     g.drawImage(backdrop, getLocalBounds().toFloat());
-    paintSound(g);
-    return;
+    if (page == 0)
+    {
+        paintSound(g);
+        return;
+    }
 
     g.addTransform(juce::AffineTransform::scale(uiScale));
     if (page != 0 && page != 4)
+    {
         drawWaveform(g);
+        const char* titles[] = { "", "MOTION  /  MODULATION", "FX  /  EFFECTS", "POWER  /  TONE" };
+        g.setColour(juce::Colour(0xff9beeff));
+        g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
+        g.drawText(titles[page], 48, 132, 320, 22, juce::Justification::centredLeft);
+        g.setColour(violet.withAlpha(0.7f));
+        g.fillRoundedRectangle(48.0f, 157.0f, 54.0f, 2.0f, 1.0f);
+    }
     else if (page == 0)
     {
         auto box = [&g](juce::Rectangle<float> r, const juce::String& text)
         {
-            g.setColour(juce::Colour(0xff0f0e16));
+            g.setColour(juce::Colour(0xff07101e));
             g.fillRoundedRectangle(r, 7.0f);
             g.setColour(ink);
             g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
@@ -2384,7 +2512,7 @@ void LOLAudioProcessorEditor::paint(juce::Graphics& g)
     for (int i = 0; i < 4 && page != 4; ++i)
     {
         const juce::Rectangle<float> r(248.0f + (float)i * 232.0f, 626.0f, 68.0f, 28.0f);
-        g.setColour(juce::Colour(0xff0f0e16));
+        g.setColour(juce::Colour(0xff07101e));
         g.fillRoundedRectangle(r, 7.0f);
         g.setColour(ink);
         g.setFont(juce::Font(juce::FontOptions(14.0f, juce::Font::bold)));
@@ -2415,12 +2543,7 @@ void LOLAudioProcessorEditor::resized()
     audioProcessor.parameters.state.setProperty("uiScale", uiScale, nullptr);
     for (auto* child : getChildren())
         if (child != saveWindow.get() && dynamic_cast<juce::ResizableCornerComponent*>(child) == nullptr)
-        {
-            // Always rebuild the transform from identity. Applying scale()
-            // repeatedly compounds the previous resize and misaligns hit areas.
-            child->setTransform(juce::AffineTransform());
             child->setTransform(juce::AffineTransform::scale(uiScale));
-        }
     repaint();
 
     previousButton.setBounds(251, 18, 40, 38);
@@ -2446,6 +2569,7 @@ void LOLAudioProcessorEditor::resized()
     slope.setBounds(910, 468, 130, 30);
     generateButton.setBounds(833, 18, 118, 38);
     typeButton.setBounds(1006, 18, 80, 38);
+    waveEditorButton.setBounds(438, 142, 34, 36);
     shapeA.setBounds(62, 142, 100, 36);
     shapeB.setBounds(196, 142, 100, 36);
     shapeC.setBounds(330, 142, 104, 36);
@@ -2473,7 +2597,7 @@ LOLAudioProcessorEditor::Browser::Browser(LOLAudioProcessorEditor& e)
     search.setColour(juce::TextEditor::outlineColourId, track);
     search.setColour(juce::TextEditor::focusedOutlineColourId, violet);
     list.setRowHeight(46);
-    list.getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId, juce::Colour(0xff6a2cff));
+    list.getVerticalScrollBar().setColour(juce::ScrollBar::thumbColourId, juce::Colour(0xffa45bff));
     list.setColour(juce::ListBox::backgroundColourId, juce::Colours::transparentBlack);
     list.setMultipleSelectionEnabled(false);
     favorite.setButtonText("Favorite");
@@ -2497,6 +2621,7 @@ LOLAudioProcessorEditor::Browser::Browser(LOLAudioProcessorEditor& e)
         b->getProperties().set("icon", icon);
         icon = icon == 9 ? 14 : icon == 14 ? 15 : 18;
     }
+    background = juce::ImageCache::getFromMemory(BinaryData::presets_bg_png, BinaryData::presets_bg_pngSize);
     addAndMakeVisible(search);
     addAndMakeVisible(list);
     list.setRowHeight(63);
@@ -2537,7 +2662,11 @@ namespace
 {
 const char* const categoryNames[] = { "All categories", "Rage", "Bounce", "New", "Bass", "Lead",
                                       "Keys & Pluck", "Pad", "FX", "My Sounds" };
-juce::Rectangle<float> categoryRow(int i) { return { 56.0f, 290.0f + (float)i * 59.0f, 370.0f, 52.0f }; }
+juce::Rectangle<float> categoryRow(int i)
+{
+    const float centres[] = { 400, 457, 511, 564, 617, 667, 715, 762, 809, 853 };
+    return { 40.0f, centres[i] - 23.0f, 350.0f, 46.0f };
+}
 
 void drawStar(juce::Graphics& g, float x, float y, bool filled)
 {
@@ -2570,14 +2699,28 @@ juce::StringArray LOLAudioProcessorEditor::Browser::favourites() const
 
 void LOLAudioProcessorEditor::Browser::mouseUp(const juce::MouseEvent& e)
 {
+    auto hit = [&e](int x0, int y0, int x1, int y1)
+    { return juce::Rectangle<int>::leftTopRightBottom(x0, y0, x1, y1).contains(e.getPosition()); };
+
     for (int i = 0; i < 10; ++i)
         if (categoryRow(i).contains(e.position)) { currentCategory = i; rebuild(); return; }
-    if (e.y < 806 || e.y > 868 || e.x < 1006 || e.x > 1614) return;
-    const int which = (e.x - 1006) / 154;
-    if      (which == 0) toggleFavorite();
-    else if (which == 1) random.onClick();
-    else if (which == 2) editor.savePreset();
-    else                 deleteSelected();
+
+    const int tabX[] = { 335, 571, 825, 1062 };
+    for (int i = 0; i < 4; ++i)
+        if (hit(tabX[i], 185, tabX[i] + 235, 256)) { editor.showPage(i); return; }
+
+    if      (hit(447, 77, 526, 141))    editor.previousButton.onClick();
+    else if (hit(527, 77, 822, 141))    editor.presetBox.showPopup();
+    else if (hit(823, 77, 892, 141))    editor.nextButton.onClick();
+    else if (hit(911, 77, 1090, 141))   editor.generate(editor.generateType);
+    else if (hit(1108, 77, 1262, 141))  editor.mutateButton.onLeft();
+    else if (hit(1281, 77, 1356, 141))  editor.savePreset();
+    else if (hit(1393, 77, 1466, 141))  editor.undoButton.onClick();
+    else if (hit(1575, 75, 1640, 141))  editor.typeButton.onClick();
+    else if (hit(940, 799, 1101, 863))  toggleFavorite();
+    else if (hit(1120, 799, 1286, 863)) random.onClick();
+    else if (hit(1306, 799, 1455, 863)) editor.savePreset();
+    else if (hit(1474, 799, 1625, 863)) deleteSelected();
 }
 
 void LOLAudioProcessorEditor::Browser::listBoxItemClicked(int row, const juce::MouseEvent& e)
@@ -2595,10 +2738,10 @@ void LOLAudioProcessorEditor::Browser::paintListBoxItem(int row, juce::Graphics&
     const juce::Rectangle<float> r(2.0f, 2.0f, (float)w - 4.0f, (float)height - 4.0f);
     if (selectedRow)
     {
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff17389a), 0.0f, 0.0f,
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff123c63), 0.0f, 0.0f,
                                               violet.withAlpha(0.75f), (float)w, 0.0f, false));
         g.fillRoundedRectangle(r, 9.0f);
-        g.setColour(juce::Colour(0xff9a4bff));
+        g.setColour(juce::Colour(0xff25ddff));
         g.drawRoundedRectangle(r.reduced(0.5f), 9.0f, 1.6f);
     }
     else
@@ -2675,39 +2818,106 @@ void LOLAudioProcessorEditor::Browser::deleteSelected()
 
 void LOLAudioProcessorEditor::Browser::resized()
 {
-    search.setBounds(64, 228, 354, 46);
-    list.setBounds(478, 226, 466, 660);
+    search.setBounds(96, 296, 288, 46);
+    list.setBounds(430, 300, 438, 567);
 }
 
 void LOLAudioProcessorEditor::Browser::paint(juce::Graphics& g)
 {
-    g.setColour(juce::Colour(0x30a78bff));
-    g.drawRoundedRectangle(58.0f, 226.0f, 366.0f, 50.0f, 12.0f, 1.5f);
+    g.drawImageAt(background, 0, 0);
+    drawBinaryField(g, getLocalBounds().toFloat().reduced(8.0f), 0.12f, 20.0f, 21.0f, 91);
+
+    // Glass: a soft light from above, a slanted reflection and a bright top edge.
+    auto glass = [&g](int x, int y, int w, int h, float corner)
+    {
+        const juce::Rectangle<float> r((float)x, (float)y, (float)w, (float)h);
+        const juce::Graphics::ScopedSaveState saved(g);
+        juce::Path shape;
+        shape.addRoundedRectangle(r, corner);
+        g.reduceClipRegion(shape);
+
+        g.setGradientFill(juce::ColourGradient(juce::Colours::white.withAlpha(0.09f), 0.0f, r.getY(),
+                                              juce::Colours::white.withAlpha(0.0f), 0.0f,
+                                              r.getY() + juce::jmin(130.0f, r.getHeight() * 0.6f), false));
+        g.fillRect(r);
+
+        juce::Path shine;
+        shine.addQuadrilateral(r.getX() + r.getWidth() * 0.50f, r.getY(), r.getX() + r.getWidth() * 0.78f, r.getY(),
+                               r.getX() + r.getWidth() * 0.38f, r.getBottom(), r.getX() + r.getWidth() * 0.10f, r.getBottom());
+        g.setColour(juce::Colours::white.withAlpha(0.025f));
+        g.fillPath(shine);
+
+        juce::ColourGradient edge(juce::Colours::white.withAlpha(0.0f), r.getX(), 0.0f,
+                                  juce::Colours::white.withAlpha(0.0f), r.getRight(), 0.0f, false);
+        edge.addColour(0.5, juce::Colour(0xffb7eaff).withAlpha(0.55f));
+        g.setGradientFill(edge);
+        g.fillRect(r.getX(), r.getY() + 1.0f, r.getWidth(), 1.5f);
+    };
+    glass(32, 283, 366, 597, 18.0f);
+    glass(426, 284, 454, 596, 18.0f);
+    glass(919, 284, 719, 596, 18.0f);
+    for (auto t : { juce::Point<int>(335, 231), { 571, 248 }, { 825, 230 }, { 1062, 250 } }) glass(t.x, 186, t.y, 69, 16.0f);
+    glass(1325, 185, 315, 69, 16.0f);
+    for (auto r : { juce::Rectangle<int>(447, 77, 445, 64), { 911, 77, 179, 64 }, { 1108, 77, 154, 64 },
+                    { 1281, 77, 75, 64 }, { 1393, 77, 73, 64 }, { 940, 799, 161, 64 }, { 1120, 799, 166, 64 },
+                    { 1306, 799, 149, 64 }, { 1474, 799, 151, 64 } })
+        glass(r.getX(), r.getY(), r.getWidth(), r.getHeight(), 14.0f);
+
+    // Raised look: a shadow under each control, a lit top and a dark lower side.
+    auto raise = [&g](juce::Rectangle<int> area, float corner)
+    {
+        const auto r = area.toFloat();
+        juce::Path shape;
+        shape.addRoundedRectangle(r, corner);
+        {
+            const juce::Graphics::ScopedSaveState saved(g);
+            juce::Path outside;
+            outside.addRectangle(r.expanded(40.0f));
+            outside.addPath(shape);
+            outside.setUsingNonZeroWinding(false);
+            g.reduceClipRegion(outside);
+            juce::DropShadow(juce::Colours::black.withAlpha(0.9f), 16, { 0, 10 }).drawForPath(g, shape);
+        }
+        const juce::Graphics::ScopedSaveState saved(g);
+        g.reduceClipRegion(shape);
+        juce::ColourGradient shade(juce::Colours::white.withAlpha(0.16f), 0.0f, r.getY(),
+                                   juce::Colours::black.withAlpha(0.35f), 0.0f, r.getBottom(), false);
+        shade.addColour(0.35, juce::Colours::white.withAlpha(0.0f));
+        shade.addColour(0.7, juce::Colours::black.withAlpha(0.0f));
+        g.setGradientFill(shade);
+        g.fillRect(r);
+        // Side wall below the face.
+        juce::Path wall(shape);
+        wall.addRoundedRectangle(r.translated(0.0f, -6.0f), corner);
+        wall.setUsingNonZeroWinding(false);
+        g.reduceClipRegion(0, (int)r.getCentreY(), 1672, (int)r.getHeight());
+        g.setColour(juce::Colour(0xff3d2c75).withAlpha(0.85f));
+        g.fillPath(wall);
+    };
+
+    g.setFont(juce::Font(juce::FontOptions(22.0f)));
     for (int i = 0; i < 10; ++i)
     {
         const auto r = categoryRow(i);
         if (i == currentCategory)
         {
-            g.setColour(juce::Colour(0xff7a2cff).withAlpha(0.4f));
-            g.fillRoundedRectangle(r, 12.0f);
+            g.setColour(juce::Colour(0xffa45bff).withAlpha(0.38f));
+            g.fillRoundedRectangle(r, 10.0f);
         }
         int count = 0;
         for (int n = 0; n < editor.presetBox.getNumItems(); ++n)
-            count += editor.presetBox.getItemId(n) > 0 && isInCategory(editor.presetBox.getItemId(n), i) ? 1 : 0;
         {
-            const juce::Graphics::ScopedSaveState saved(g);
-            g.addTransform(juce::AffineTransform::scale(1.4f, 1.4f, r.getX() + 30.0f, r.getCentreY()));
-            drawIcon(g, i, r.getX() + 30.0f, r.getCentreY(), juce::Colour(0xffb98cff));
+            const int id = editor.presetBox.getItemId(n);
+            count += id > 0 && isInCategory(id, i) ? 1 : 0;
         }
-        g.setFont(juce::Font(juce::FontOptions(22.0f)));
-        g.setColour(juce::Colour(0xfff1ecff));
-        g.drawText(categoryNames[i], r.withTrimmedLeft(62.0f), juce::Justification::centredLeft);
-        g.setColour(juce::Colour(0xffa997dd));
-        g.drawText(juce::String(count), r.withTrimmedRight(18.0f), juce::Justification::centredRight);
+        g.setColour(juce::Colour(0xffb7eaff));
+        g.drawText(juce::String(count), r.withTrimmedRight(20.0f), juce::Justification::centredRight);
     }
-    g.setColour(juce::Colour(0xfff1ecff));
+
+    g.setColour(juce::Colour(0xffeaf6ff));
+    g.drawText(editor.presetBox.getText(), 532, 82, 250, 54, juce::Justification::centred);
     g.setFont(juce::Font(juce::FontOptions(36.0f, juce::Font::bold)));
-    g.drawFittedText(detail, 1012, 232, 590, 48, juce::Justification::centredLeft, 1);
+    g.drawFittedText(detail, 953, 308, 660, 52, juce::Justification::centredLeft, 1);
     int cat = 0;
     for (int i = 1; i < 10 && cat == 0 && selected > 0; ++i)
         if (isInCategory(selected, i)) cat = i;
@@ -2717,9 +2927,9 @@ void LOLAudioProcessorEditor::Browser::paint(juce::Graphics& g)
             "A fresh sound from the newest set.", "Low end with weight and movement.", "A sound that carries the melody.",
             "Short, playable tone for chords and riffs.", "Soft, long sound to fill the space.",
             "Effects and textures for transitions.", "Your own saved sound." };
-        g.setColour(juce::Colour(0xffc4b5ee));
+        g.setColour(juce::Colour(0xff83cfe9));
         g.setFont(juce::Font(juce::FontOptions(23.0f)));
-        g.drawText(about[cat - 1], 1012, 290, 590, 30, juce::Justification::centredLeft);
+        g.drawText(about[cat - 1], 953, 374, 660, 30, juce::Justification::centredLeft);
         auto value = [this](const char* id) { return editor.audioProcessor.parameters.getRawParameterValue(id)->load(); };
         juce::StringArray tags { categoryNames[cat] };
         if (value("UNISON") > 0.3f) tags.add("Wide");
@@ -2728,25 +2938,22 @@ void LOLAudioProcessorEditor::Browser::paint(juce::Graphics& g)
         if (value("CUTOFF") > 0.7f) tags.add("Bright");
         if (value("ATTACK") > 0.2f) tags.add("Slow");
         tags.add("Electronic");
-        float x = 1012.0f;
+        float x = 953.0f;
         g.setFont(juce::Font(juce::FontOptions(19.0f)));
         for (const auto& t : tags)
         {
             const float w = 34.0f + (float)t.length() * 10.5f;
-            if (x + w > 1606.0f) break;
-            g.setColour(juce::Colour(0xff3d2a7a));
-            g.drawRoundedRectangle(x, 338.0f, w, 40.0f, 20.0f, 1.3f);
+            if (x + w > 1625.0f) break;
+            g.setColour(juce::Colour(0xff262052));
+            g.drawRoundedRectangle(x, 456.0f, w, 40.0f, 20.0f, 1.3f);
             g.setColour(ink);
-            g.drawText(t, juce::Rectangle<float>(x, 338.0f, w, 40.0f), juce::Justification::centred);
+            g.drawText(t, juce::Rectangle<float>(x, 456.0f, w, 40.0f), juce::Justification::centred);
             x += w + 14.0f;
         }
     }
 
-    const juce::Rectangle<float> screen(1006.0f, 398.0f, 600.0f, 380.0f);
-    g.setColour(juce::Colour(0xff09071a));
-    g.fillRoundedRectangle(screen, 14.0f);
-    g.setColour(juce::Colour(0x50a78bff));
-    g.drawRoundedRectangle(screen, 14.0f, 1.5f);
+    // The whole sound of one note: attack on the left, tail on the right.
+    const juce::Rectangle<float> screen(940.0f, 530.0f, 685.0f, 229.0f);
     juce::Path wave;
     constexpr int points = 100;
     for (int i = 0; i < points && ! peaks.empty(); ++i)
@@ -2759,29 +2966,15 @@ void LOLAudioProcessorEditor::Browser::paint(juce::Graphics& g)
             high = juce::jmax(high, peaks[n].getEnd());
         }
         const float x = screen.getX() + 8.0f + (float)i * (screen.getWidth() - 16.0f) / (float)(points - 1);
-        const float y = screen.getCentreY() - (i % 2 == 0 ? high : low) * 170.0f;
+        const float y = screen.getCentreY() - (i % 2 == 0 ? high : low) * 104.0f;
         if (i == 0) wave.startNewSubPath(x, y);
         else        wave.lineTo(x, y);
     }
     const std::pair<float, float> layers[] = { { 12.0f, 0.10f }, { 6.0f, 0.25f }, { 2.4f, 1.0f } };
     for (const auto& layer : layers)
     {
-        g.setColour(juce::Colour(0xff9b45ff).withAlpha(layer.second));
+        g.setColour(juce::Colour(0xffa45bff).withAlpha(layer.second));
         g.strokePath(wave, juce::PathStrokeType(layer.first, juce::PathStrokeType::curved,
                                                 juce::PathStrokeType::rounded));
-    }
-    const char* labels[] = { "Favorite", "Random", "Save", "Delete" };
-    const int icons[] = { 9, 14, 15, 18 };
-    for (int i = 0; i < 4; ++i)
-    {
-        const juce::Rectangle<float> r(1006.0f + (float)i * 154.0f, 806.0f, 138.0f, 62.0f);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff2a1560), 0.0f, r.getY(), juce::Colour(0xff0e0828), 0.0f, r.getBottom(), false));
-        g.fillRoundedRectangle(r, 14.0f);
-        g.setColour(juce::Colour(0xff8a55f0));
-        g.drawRoundedRectangle(r, 14.0f, 1.5f);
-        drawIcon(g, icons[i], r.getX() + 24.0f, r.getCentreY(), juce::Colours::white);
-        g.setColour(juce::Colour(0xfff1ecff));
-        g.setFont(juce::Font(juce::FontOptions(20.0f)));
-        g.drawText(labels[i], r.withTrimmedLeft(40.0f), juce::Justification::centred);
     }
 }

@@ -1,4 +1,3 @@
-
 cmake_minimum_required(VERSION 3.22)
 
 project(LOL VERSION 1.0.0)
@@ -37,7 +36,7 @@ target_sources(LOL
 
 target_compile_features(LOL PRIVATE cxx_std_17)
 
-juce_add_binary_data(LOLAssets SOURCES inter_medium.otf inter_semibold.otf sound_bg.png knob.png pages_bg.jpg list_bg.jpg)
+juce_add_binary_data(LOLAssets SOURCES presets_bg.png)
 
 target_link_libraries(LOL
     PRIVATE
@@ -49,4 +48,3 @@ target_link_libraries(LOL
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags
 )
-
