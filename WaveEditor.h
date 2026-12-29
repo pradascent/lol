@@ -3,6 +3,9 @@
 
 class LOLWaveEditor final : public juce::Component
 {
+public:
+    std::function<void()> applied;
+private:
     using Wave = LOLAudioProcessor::CustomWave;
     class Plot final : public juce::Component
     {
@@ -12,13 +15,13 @@ class LOLWaveEditor final : public juce::Component
         void paint(juce::Graphics& g) override
         {
             auto r = getLocalBounds().toFloat().reduced(8);
-            g.fillAll(juce::Colour(0xff100c20));
-            g.setColour(juce::Colour(0xff302342));
+            g.fillAll(juce::Colour(0xfffaf6ff));
+            g.setColour(juce::Colour(0xffd7c7eb));
             for (int i=0;i<=8;++i) { float x=r.getX()+r.getWidth()*i/8; g.drawVerticalLine((int)x,r.getY(),r.getBottom()); }
             for (int i=0;i<=4;++i) { float y=r.getY()+r.getHeight()*i/4; g.drawHorizontalLine((int)y,r.getX(),r.getRight()); }
             juce::Path path;
             for(int i=0;i<256;++i) { float x=r.getX()+r.getWidth()*i/255.0f; float y=r.getCentreY()-wave[(size_t)i]*r.getHeight()*0.48f; if(i==0) path.startNewSubPath(x,y); else path.lineTo(x,y); }
-            g.setColour(juce::Colour(0xffbd70ff)); g.strokePath(path,juce::PathStrokeType(2.5f));
+            g.setColour(juce::Colour(0xff8e08ec)); g.strokePath(path,juce::PathStrokeType(2.5f));
         }
         void mouseDown(const juce::MouseEvent& e) override { last=-1; draw(e); }
         void mouseDrag(const juce::MouseEvent& e) override { draw(e); }
@@ -48,22 +51,22 @@ public:
         clear.onClick=[this]{ remember(); plot.wave.fill(0); plot.repaint(); };
         undo.onClick=[this]{ if(!history.empty()){plot.wave=history.back(); history.pop_back(); plot.repaint();} };
         warp.onClick=[this]{ remember(); auto old=plot.wave; for(int i=0;i<256;++i){float x=(float)i/256; float q=x*x*256; int j=(int)q%256; float f=q-std::floor(q); plot.wave[(size_t)i]=old[(size_t)j]*(1-f)+old[(size_t)((j+1)%256)]*f;} plot.repaint(); };
-        apply.onClick=[this]{ int n=osc.getSelectedId()-1; processor.setCustomWave(n,plot.wave); const char* ids[]={"SHAPE_A","SHAPE_B","SHAPE_C"}; if(auto* param=processor.parameters.getParameter(ids[n])) {param->beginChangeGesture(); param->setValueNotifyingHost(param->convertTo0to1(5)); param->endChangeGesture();} };
+        apply.onClick=[this]{ int n=osc.getSelectedId()-1; processor.setCustomWave(n,plot.wave); const char* ids[]={"SHAPE_A","SHAPE_B","SHAPE_C"}; if(auto* param=processor.parameters.getParameter(ids[n])) {param->beginChangeGesture(); param->setValueNotifyingHost(param->convertTo0to1(5)); param->endChangeGesture();if(applied)applied();} };
         importWav.onClick=[this]{ choose(false); }; exportWav.onClick=[this]{ choose(true); };
         load(); setSize(700,400);
     }
     void paint(juce::Graphics& g) override
     {
-        g.fillAll(juce::Colour(0xff0e0d18));
+        g.fillAll(juce::Colour(0xfff0e5fc));
         auto r = getLocalBounds().toFloat().reduced(5.0f);
         juce::Path frame;
         frame.addRoundedRectangle(r, 14.0f);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff29203f), 0.0f, r.getY(),
-                                              juce::Colour(0xff14111f), 0.0f, r.getBottom(), false));
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xfffffaff), 0.0f, r.getY(),
+                                              juce::Colour(0xffe3cdfc), 0.0f, r.getBottom(), false));
         g.fillPath(frame);
         g.setColour(juce::Colour(0xff7454bc));
         g.strokePath(frame, juce::PathStrokeType(1.0f));
-        g.setColour(juce::Colour(0xffc7b9ff));
+        g.setColour(juce::Colour(0xff2c1044));
         g.setFont(juce::Font(juce::FontOptions(15.0f, juce::Font::bold)));
         g.drawText("WAVE EDITOR", 136, 10, 200, 30, juce::Justification::centredLeft);
     }

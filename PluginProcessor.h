@@ -68,6 +68,7 @@ public:
     CustomWave getCustomWave(int osc) const;
     void setCustomWave(int osc, const CustomWave& wave); // message thread
     float readCustomWave(int osc, size_t level, double phase) const noexcept;
+    float previewWave(int osc, int shape, double phase) const noexcept;
 
     // Recent output samples for the waveform display (written by the audio thread).
     static constexpr int scopeSize = 2048;

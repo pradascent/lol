@@ -40,11 +40,9 @@ target_compile_features(LOL PRIVATE cxx_std_17)
 # The synth uses neither embedded browser views nor network transfers.
 target_compile_definitions(LOL PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 
-juce_add_binary_data(LOLAssets SOURCES presets_bg.png sound_bg.png)
 
 target_link_libraries(LOL
     PRIVATE
-        LOLAssets
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC

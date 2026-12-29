@@ -1605,3 +1605,9 @@ void LOLAudioProcessor::restoreCustomWaves()
         setCustomWave(osc, wave);
     }
 }
+
+float LOLAudioProcessor::previewWave(int osc, int shape, double phase) const noexcept
+{
+    const auto level=WaveBank::levelFor(220.0/44100.0);
+    return shape==5 ? readCustomWave(osc,level,phase) : waveBank.read(shape,level,phase);
+}

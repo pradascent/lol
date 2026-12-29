@@ -1,209 +1,156 @@
 #pragma once
-
-#include <JuceHeader.h>
 #include "PluginProcessor.h"
-#include <array>
-#include <deque>
-#include <functional>
-#include <memory>
-#include <vector>
+#include "Variation.h"
 
-// Right click (or ctrl-click) locks a control, so it must not move the value.
-class LOLSlider final : public juce::Slider
+class PearlLook final : public juce::LookAndFeel_V4
 {
 public:
-    void mouseDown(const juce::MouseEvent& e) override { if (!e.mods.isPopupMenu()) juce::Slider::mouseDown(e); }
-    void mouseDrag(const juce::MouseEvent& e) override { if (!e.mods.isPopupMenu()) juce::Slider::mouseDrag(e); }
-    void mouseUp(const juce::MouseEvent& e) override   { if (!e.mods.isPopupMenu()) juce::Slider::mouseUp(e); }
+    PearlLook();
+    void drawRotarySlider(juce::Graphics&,int,int,int,int,float,float,float,juce::Slider&) override;
+    void drawButtonBackground(juce::Graphics&,juce::Button&,const juce::Colour&,bool,bool) override;
+    void drawButtonText(juce::Graphics&,juce::TextButton&,bool,bool) override;
+    void drawComboBox(juce::Graphics&,int,int,bool,int,int,int,int,juce::ComboBox&) override;
+    void positionComboBoxText(juce::ComboBox&,juce::Label&) override;
+    juce::Font getComboBoxFont(juce::ComboBox&) override;
 };
 
-// Left click and right click (or ctrl-click) do different things.
-class LOLMenuButton final : public juce::TextButton
+class PearlKnob final : public juce::Slider
 {
 public:
-    std::function<void()> onLeft, onRight;
-
-private:
-    void clicked(const juce::ModifierKeys& mods) override
+    std::function<void()> lock, menu;
+    void mouseDown(const juce::MouseEvent& e) override
     {
-        if (auto& action = mods.isPopupMenu() ? onRight : onLeft)
-            action();
+        if (e.mods.isPopupMenu()) { if (lock) lock(); return; }
+        juce::Slider::mouseDown(e);
+    }
+    void mouseDrag(const juce::MouseEvent& e) override
+    {
+        if (!e.mods.isPopupMenu()) juce::Slider::mouseDrag(e);
+    }
+    void mouseUp(const juce::MouseEvent& e) override
+    {
+        if (e.mods.isPopupMenu()) return;
+        juce::Slider::mouseUp(e);
+        if (!e.mouseWasDraggedSinceMouseDown() && e.mods.isShiftDown() && menu) menu();
     }
 };
 
-class LOLLookAndFeel final : public juce::LookAndFeel_V4
-{
-public:
-    LOLLookAndFeel();
-    void drawRotarySlider(juce::Graphics&, int x, int y, int width, int height,
-                          float position, float startAngle, float endAngle, juce::Slider&) override;
-    void drawButtonBackground(juce::Graphics&, juce::Button&, const juce::Colour&, bool, bool) override;
-    void drawButtonText(juce::Graphics&, juce::TextButton&, bool, bool) override;
-    juce::Typeface::Ptr getTypefaceForFont(const juce::Font&) override;
-    juce::Typeface::Ptr medium, semibold;
-    // Bold text everywhere.
-    juce::Font getLabelFont(juce::Label&) override;
-    juce::Font getTextButtonFont(juce::TextButton&, int buttonHeight) override;
-    juce::Font getComboBoxFont(juce::ComboBox&) override;
-    juce::Font getPopupMenuFont() override;
-};
-
-// A graph with draggable points that edit plugin parameters.
 class LOLGraph final : public juce::Component
 {
 public:
-    enum class Type { timbre, filter, envelope };
+    enum class Type {timbre,filter,envelope};
     LOLGraph(LOLAudioProcessor&, Type);
-    const std::vector<juce::Range<float>>* peaks = nullptr;   // the preset's real sound
-    float phase = 0.0f;                                        // playhead, 0..1
-
     std::function<void()> onEdit;
     void paint(juce::Graphics&) override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
     void mouseUp(const juce::MouseEvent&) override;
-
 private:
-    float get(const char* id) const;            // normalised 0..1
-    void set(const char* id, float value);
-    std::array<juce::Point<float>, 4> envelopePoints() const;
+    float get(const char*) const;
+    void set(const char*,float);
+    std::array<juce::Point<float>,4> envelopePoints() const;
     std::vector<const char*> parameterIDs() const;
-
     LOLAudioProcessor& processor;
     const Type type;
-    int dragged = -1;
+    int dragged=-1;
     std::vector<juce::RangedAudioParameter*> gestures;
 };
 
 class LOLAudioProcessorEditor final : public juce::AudioProcessorEditor,
-                                      private juce::Timer
+                                      private juce::Timer, private juce::ListBoxModel
 {
 public:
     explicit LOLAudioProcessorEditor(LOLAudioProcessor&);
     ~LOLAudioProcessorEditor() override;
-
-    void paintSound(juce::Graphics&);
-    std::vector<juce::Range<float>> wavePeaks;
-    float waveKey = -1.0f;
-    float paintKey = -1.0f;
-    juce::TextButton newRandomButton;
-    void paint(juce::Graphics&) override;
     void resized() override;
-    void generate(int type);   // 0 = fully random
-    void mouseUp(const juce::MouseEvent&) override;
-
+    void paint(juce::Graphics&) override;
+    void showPage(int);
 private:
+    using APVTS = juce::AudioProcessorValueTreeState;
+    using Button = juce::TextButton;
+    using Box = juce::ComboBox;
+    using Rect = juce::Rectangle<int>;
     struct Knob
     {
-        LOLSlider slider;
-        juce::Label label;
-        std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> attachment;
-        int page = 0;
+        PearlKnob dial;
+        juce::String id;
+        std::unique_ptr<APVTS::SliderAttachment> attachment;
     };
-
-    LOLAudioProcessor& audioProcessor;
-    LOLLookAndFeel lookAndFeel;   // declared before the components that use it
-
-    // Preset library overlay, shown only on the Presets page.
-    class Browser final : public juce::Component, private juce::ListBoxModel
+    struct Panel : juce::Component
     {
-    public:
-        explicit Browser(LOLAudioProcessorEditor& owner);
-        void invalidatePreview() { previewedId = -1; }
-        void rebuild();
-        void resized() override;
-        void paint(juce::Graphics&) override;
-        void mouseUp(const juce::MouseEvent&) override;
-    private:
-        void listBoxItemClicked(int, const juce::MouseEvent&) override;
-        bool isInCategory(int id, int cat) const;
-        juce::StringArray favourites() const;
-        int currentCategory = 0;
-        juce::Image background;
-        void renderWave();   // plays one note off screen and keeps its peaks
-        std::vector<juce::Range<float>> peaks;
-        int getNumRows() override { return (int) ids.size(); }
-        void paintListBoxItem(int, juce::Graphics&, int, int, bool) override;
-        void selectedRowsChanged(int) override;
-        void updateDetails();
-        void toggleFavorite();
-        void deleteSelected();
-        LOLAudioProcessorEditor& editor;
-        juce::TextEditor search;
-        juce::ListBox list;
-        juce::TextButton favorite, favoritesOnly, random, save, remove;
-        std::vector<int> ids;
-        juce::StringArray names;
-        bool rebuilding = false, onlyFavorites = false;
-        int selected = -1, previewedId = -1;
-        juce::String detail;
-        JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Browser)
+        std::function<void(juce::Graphics&)> draw;
+        void paint(juce::Graphics& g) override { draw(g); }
     };
-    std::unique_ptr<Browser> browser;
-
+    LOLAudioProcessor& audioProcessor;
+    PearlLook look;
+    Panel canvas, scope, motionView, meter, preview;
+    juce::Image surface;
+    std::array<std::vector<juce::Component*>,5> pages;
     std::vector<std::unique_ptr<Knob>> knobs;
-    std::array<LOLSlider, 4> macros;
-    std::array<juce::Label, 4> macroLabels;
-    LOLGraph timbreGraph, filterGraph, envelopeGraph;
-
-    juce::ComboBox shapeA, shapeB, shapeC, presetBox, lfo2Target, arpMode, arpRate, arpOctaves, distType, slope;
-    juce::TextButton syncButton;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> syncAttachment;
-    std::vector<juce::RangedAudioParameter*> heldGestures;   // open while a macro is dragged
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAAttachment, shapeBAttachment, shapeCAttachment, lfo2Attachment,
-        arpModeAttachment, arpRateAttachment, arpOctavesAttachment,
-        distTypeAttachment, slopeAttachment;
-    LOLSlider pluckSlider;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> pluckAttachment;
-    juce::TextButton waveEditorButton;
-    juce::TextButton generateButton, typeButton, saveButton, previousButton, nextButton;
-    std::array<juce::TextButton, 5> tabs;
-    std::array<juce::TextButton, 5> filterButtons;
-    juce::TextButton randomFilterButton;
-    LOLMenuButton mutateButton;
-    juce::TextButton undoButton, loadButton, reverseButton, loopButton;
-    juce::Label sampleName;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> reverseAttachment, loopAttachment;
-    std::unique_ptr<juce::FileChooser> chooser;
-    std::unique_ptr<juce::AlertWindow> saveWindow;
-
+    std::array<Box,3> shapes;
+    std::array<Button,3> enables;
+    std::array<float,3> previousLevels {1.f,1.f,.26f};
+    std::array<Button,5> tabs,filters;
+    Box presetBox, family, target, arp, speed, octaves, distortion, slope, category;
+    Button previous,next,save,undo,bright,edit,randomFilter,sync,generate,mutate;
+    Button favourite,onlyFavourites,remove,surprise;
+    std::vector<std::unique_ptr<APVTS::ComboBoxAttachment>> boxes;
+    std::unique_ptr<APVTS::ButtonAttachment> syncLink;
+    LOLGraph timbreGraph,filterGraph,envelopeGraph;
+    int previousShape=1;
+    juce::Slider chaos;
+    juce::Label amount,feedback;
+    juce::TextEditor search;
+    juce::ListBox list;
+    std::vector<int> rows;
+    juce::StringArray rowNames;
+    bool rebuilding=false;
     juce::Array<juce::File> userPresets;
-    int page = 0, shownPresetId = -1;
-    int generateType = 0;   // last choice in the type menu
-    // Everything that does not move, drawn once and reused on every frame.
-    juce::Image backdrop;
-    int backdropPage = -1;
-    void drawBackdrop(juce::Graphics&);
-    void drawPowerPictures(juce::Graphics&);
-    float uiScale = 0.8f;   // window size relative to the 1100 x 700 layout
-    float lfoPhase = 0.0f;
-    // Waveform animation
-    std::array<float, 160> shownLine {};
-    float idlePhase = 0.0f, glow = 0.0f;
-    int tick = 0;
-
+    int page=-1,shownPresetId=-1;
+    juce::TooltipWindow tips;
+    std::unique_ptr<juce::AlertWindow> saveWindow;
+    juce::Component::SafePointer<juce::DialogWindow> waveWindow;
+    std::vector<std::pair<juce::RangedAudioParameter*,float>> pending;
+    bool batching=false;
+    juce::dsp::FFT fft {9};
+    std::array<float,1024> spectrum {};
+    std::array<float,512> trace {};
+    std::array<float,30> bars {};
+    double graphKey=-1;
+    int tick=0;
+    struct Task
+    {
+        variation::Request request;
+        variation::Result result;
+        std::atomic<bool> stop {false},ready {false};
+    };
+    std::shared_ptr<Task> active;
+    variation::History history;
+    juce::ThreadPool worker {1};
+    void place(juce::Component&,int,Rect);
+    void button(Button&,juce::String,int,Rect,std::function<void()>);
+    void choice(Box&,const char*,int,Rect);
+    void knob(const char*,const char*,int,int,int,int,int);
     void timerCallback() override;
-    void drawWaveform(juce::Graphics&);
-    void addKnob(const char* id, const char* name, int unit, int page, juce::Rectangle<int>);
-    void showPage(int newPage);
+    void drawBase(juce::Graphics&);
+    void drawScope(juce::Graphics&);
+    void startVariation(bool);
+    void finishVariation();
+    void rebuild();
+    void deleteSelected();
+    juce::StringArray favourites() const;
+    int getNumRows() override {return (int)rows.size();}
+    void selectedRowsChanged(int) override;
+    void paintListBoxItem(int,juce::Graphics&,int,int,bool) override;
     void markCustom();
     void refreshPresets();
     void selectPreset();
     void savePreset();
-    void chooseSample();
-    void useSample(const juce::File&);
     void resetOscillators();
-    void loadPreset(int presetIndex);
-    void shapePreset(int presetIndex);   // what sets each factory sound apart
-    void setParameter(const char* parameterID, float value);
-    // While batching, setParameter only collects values. commitBatch() then
-    // writes each changed, unlocked parameter once.
+    void loadPreset(int);
+    void shapePreset(int);
+    void setParameter(const char*,float);
     void commitBatch();
-    float valueAfterBatch(const char* parameterID) const;
-    void updateLockMarks();
-    bool batching = false;
-    std::vector<std::pair<juce::RangedAudioParameter*, float>> pending;   // normalised values
-    void endGestures();
-
+    float raw(const char* id) const { return audioProcessor.parameters.getRawParameterValue(id)->load(); }
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(LOLAudioProcessorEditor)
 };

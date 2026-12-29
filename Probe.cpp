@@ -10,6 +10,26 @@ int runPearlChecks()
     using namespace variation;
     LOLAudioProcessor source;
     int failures=0, total=0;
+    {
+        LOLAudioProcessorEditor editor(source);
+        for (int page=0;page<5;++page)
+        {
+            editor.showPage(page);
+            for (int size : { 920, 1672, 2508 })
+            {
+                editor.setSize(size,juce::roundToInt(size*941.0/1672.0));
+                auto image=editor.createComponentSnapshot(editor.getLocalBounds());
+                if (image.getWidth()!=size || image.getHeight()!=editor.getHeight()) ++failures;
+                if (size==1672)
+                {
+                    auto file=juce::File::getCurrentWorkingDirectory().getChildFile("page-"+juce::String(page)+".png");
+                    juce::FileOutputStream stream(file);
+                    if (!stream.openedOk() || !juce::PNGImageFormat().writeImageToStream(image,stream)) ++failures;
+                }
+            }
+        }
+        std::cout<<"EDITOR snapshots=15 failures="<<failures<<std::endl;
+    }
     History h;
     std::ofstream out("renders.csv");
     out<<"family,index,seed,style,note,rms_db,peak_db,brightness,width,attack,crest,tail,attempts\n";
