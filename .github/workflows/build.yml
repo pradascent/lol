@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - main
+      - codex/lol-digital-plucks
 
 jobs:
   build:

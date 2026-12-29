@@ -1,5 +1,6 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
+#include "VoiceMix.h"
 #include <array>
 #include <cmath>
 
@@ -119,6 +120,8 @@ public:
         if (sampleRate > 0.0)
         {
             envelope.setSampleRate(sampleRate);
+            pluck.prepare(sampleRate);
+            smoothPluck.reset(sampleRate, 0.004);
             declickDecay = (float)std::exp(-1.0 / (0.003 * sampleRate));
             for (auto* value : { &smoothResonance, &smoothDrive, &smoothFold, &smoothMix, &smoothUnison,
                                  &smoothOscALevel, &smoothOscBLevel, &smoothOscCLevel,
@@ -137,6 +140,8 @@ public:
         pitchWheelMoved(wheel);
         frequency = juce::MidiMessage::getMidiNoteInHertz(midiNote);
         amplitude = velocity;
+        pluck.trigger(velocity);
+        smoothPluck.setCurrentAndTargetValue(load("PLUCK"));
         phaseA = phaseB = phaseC = phaseSub = 0.0;
         // Unison copies start at random phases so they do not sum into one peak.
         phaseLeft = juce::Random::getSystemRandom().nextDouble();
@@ -239,7 +244,7 @@ public:
         const float fmAmount = parameters.getRawParameterValue("FM")->load();
         const float subLevel = parameters.getRawParameterValue("SUB")->load();
         const float movement = parameters.getRawParameterValue("MOVEMENT")->load();
-        const float oscCLevel = parameters.getRawParameterValue("OSC_C")->load();
+        smoothPluck.setTargetValue(load("PLUCK"));
         const float oscCDetune = parameters.getRawParameterValue("DETUNE")->load();
 
         // Not during release: setParameters() would overwrite the release rate
@@ -386,6 +391,7 @@ public:
             morph = lfo2Target == 4 ? juce::jlimit(0.0f, 1.0f, morphKnob + lfo2Depth * (0.5f + 0.5f * lfo2))
                                     : morphKnob;
             const float width = smoothUnison.getNextValue();
+            const float strike = pluck.next(smoothPluck.getNextValue());
             const float driveGain = 1.0f + drive * 5.0f;
 
             if (i % 16 == 0)
@@ -411,11 +417,11 @@ public:
                 b1 = 1.0f / (1.0f + g * (g + 1.41f));
                 b2 = g * b1;
                 b3 = g * b2;
-                levelSuper = WaveBank::levelFor(superStep[3] * pitch);
 
-                pitch = std::pow(2.0, 3.0 * pitchAmount * pitchEnv);
+                pitch = std::pow(2.0, 3.0 * pitchAmount * pitchEnv + strike * 0.10);
                 if (lfo2Target == 0)
                     pitch *= std::pow(2.0, 2.0 * lfo2Depth * lfo2 / 12.0);   // up to 2 semitones
+                levelSuper = WaveBank::levelFor(superStep[3] * pitch);
                 levelA = WaveBank::levelFor(incrementA * pitch);
                 levelB = WaveBank::levelFor(incrementB * pitch);
                 levelC = WaveBank::levelFor(incrementC * pitch);
@@ -425,8 +431,9 @@ public:
             // FM is deliberately subtle at low settings. It is not always-on.
             const float wob = 0.5f + 0.5f * (float)std::sin(twoPi * lfoPhase);
             const float phaseMod = (float)std::sin(twoPi * phaseB) * fmAmount * 0.045f
-                                 + (float)std::sin(twoPi * phaseFm) * fmDeep
-                                       * (0.15f + 0.6f * filterEnv + 1.2f * lfoDepth * wob);
+                                 + (float)std::sin(twoPi * phaseFm)
+                                       * (fmDeep * (0.15f + 0.6f * filterEnv + 1.2f * lfoDepth * wob)
+                                          + 0.16f * strike);
             const float phaseOffsetA = smoothOscAPhase.getNextValue();
             const float phaseOffsetB = smoothOscBPhase.getNextValue();
             const float phaseOffsetC = smoothOscCPhase.getNextValue();
@@ -444,19 +451,17 @@ public:
             const float gainA = (1.0f - oscMix) * levelAUser;
             const float gainB = oscMix * levelBUser;
             const float gainC = levelCUser;
-            const float sumGain = gainA + gainB + gainC;
-            const float smartGain = sumGain > 1.0f ? 1.0f / sumGain : 1.0f;
-            const float main = (oscA * gainA + oscB * gainB + oscC * gainC) * smartGain;
-
-            // Sub stays tucked under the note instead of swallowing the melody.
-            const float noise = (noiseSource.nextFloat() * 2.0f - 1.0f) * noiseLevel * 0.6f * juce::MathConstants<float>::sqrt2;
-            const float centre = main * 0.88f * (1.0f - 0.35f * width) + sub * subLevel * 0.22f + noise;
-            // Four detuned copies, two per side.
-            std::array<float, 2> samples {
-                centre + (oscillator(levelRight, phaseLeft + phaseMod)
-                        + oscillator(levelRight, phaseRight2 + phaseMod)) * 0.40f * width,
-                centre + (oscillator(levelRight, phaseRight + phaseMod)
-                        + oscillator(levelRight, phaseLeft2 + phaseMod)) * 0.40f * width };
+            const double offset = phaseOffsetA + phaseMod;
+            const bool wide = width > 0.0f && gainA > 0.0f;
+            const float pairL = wide ? oscillator(levelRight, phaseLeft + offset)
+                                     + oscillator(levelRight, phaseRight2 + offset) : 0.0f;
+            const float pairR = wide ? oscillator(levelRight, phaseRight + offset)
+                                     + oscillator(levelRight, phaseLeft2 + offset) : 0.0f;
+            auto samples = lol::mixOscillators(oscA, oscB, oscC, gainA, gainB, gainC, width, pairL, pairR);
+            const float noise = (noiseSource.nextFloat() * 2.0f - 1.0f) * noiseLevel
+                              * 0.6f * juce::MathConstants<float>::sqrt2 * (1.0f + 1.5f * strike);
+            for (auto& channel : samples)
+                channel += sub * subLevel * 0.22f + noise;
 
             if (super > 0.0f)
                 for (size_t v = 0; v < 4; ++v)
@@ -629,6 +634,8 @@ private:
     float amplitude = 0.0f;
     std::array<float, 2> filterIC1 {}, filterIC2 {};
     double phaseLeft = 0.0, phaseRight = 0.0, lfoPhase = 0.0;
+    lol::Pluck pluck;
+    juce::SmoothedValue<float> smoothPluck;
     float filterEnv = 0.0f, pitchEnv = 0.0f;
     double phaseFm = 0.0;
     juce::Random noiseSource;
@@ -752,6 +759,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout LOLAudioProcessor::createPar
     layout.push_back(std::make_unique<Float>("MACRO_DIRT", "Dirt", 0.0f, 1.0f, 0.0f));
     layout.push_back(std::make_unique<Float>("MACRO_WIDTH", "Width", 0.0f, 1.0f, 0.0f));
     layout.push_back(std::make_unique<Float>("MACRO_SPACE", "Space", 0.0f, 1.0f, 0.0f));
+
+    layout.push_back(std::make_unique<Float>("PLUCK", "Pluck", 0.0f, 1.0f, 0.0f));
 
     return { layout.begin(), layout.end() };
 }
@@ -1236,6 +1245,7 @@ void LOLAudioProcessor::randomize(const std::function<void(const char*, float)>&
     setFloat("FM_RATIO", 1.0f);
     setFloat("NOISE", 0.0f);
     setFloat("PITCH_ENV", 0.0f);
+    setFloat("PLUCK", 0.0f);
     setFloat("FILTER_TYPE", 0.0f);
     setFloat("CHORUS", 0.0f);
     setFloat("DELAY", 0.0f);
@@ -1264,6 +1274,7 @@ void LOLAudioProcessor::randomize(const std::function<void(const char*, float)>&
             setFloat("DELAY", range(0.1f, 0.4f));
             break;
         case 3: // Soft pluck
+            setFloat("PLUCK", range(0.18f, 0.7f));
             setFloat("CUTOFF", range(400.0f, 2200.0f));
             setFloat("FENV", range(0.45f, 0.85f));
             setFloat("SUSTAIN", range(0.0f, 0.12f));
@@ -1301,6 +1312,7 @@ void LOLAudioProcessor::mutate(int strength)
         { "MOVEMENT", 0.12f, 0.0f, 0.7f },
         { "DECAY",    0.20f, 0.05f, 4.0f },        // step is a fraction of the value
         { "RELEASE",  0.20f, 0.05f, 4.0f },        // same
+        { "PLUCK",    0.22f, 0.0f, 1.0f },
         { "UNISON",   0.12f, 0.0f, 0.8f },
         { "SUB",      0.08f, 0.0f, 0.6f },
         { "FENV",     0.10f, 0.0f, 0.7f },

@@ -109,6 +109,7 @@ private:
     {
     public:
         explicit Browser(LOLAudioProcessorEditor& owner);
+        void invalidatePreview() { previewedId = -1; }
         void rebuild();
         void resized() override;
         void paint(juce::Graphics&) override;
@@ -134,7 +135,7 @@ private:
         std::vector<int> ids;
         juce::StringArray names;
         bool rebuilding = false, onlyFavorites = false;
-        int selected = -1;
+        int selected = -1, previewedId = -1;
         juce::String detail;
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Browser)
     };
@@ -152,6 +153,8 @@ private:
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> shapeAAttachment, shapeBAttachment, shapeCAttachment, lfo2Attachment,
         arpModeAttachment, arpRateAttachment, arpOctavesAttachment,
         distTypeAttachment, slopeAttachment;
+    LOLSlider pluckSlider;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> pluckAttachment;
     juce::TextButton waveEditorButton;
     juce::TextButton generateButton, typeButton, saveButton, previousButton, nextButton;
     std::array<juce::TextButton, 5> tabs;
@@ -189,6 +192,7 @@ private:
     void savePreset();
     void chooseSample();
     void useSample(const juce::File&);
+    void resetOscillators();
     void loadPreset(int presetIndex);
     void shapePreset(int presetIndex);   // what sets each factory sound apart
     void setParameter(const char* parameterID, float value);
