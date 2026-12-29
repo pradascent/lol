@@ -22,7 +22,7 @@ int runPearlChecks()
         int n=0,retries=0,bad=0;
         std::set<int> styles;
         std::set<Patch> unique;
-        std::vector<Result> local;
+        std::vector<variation::Result> local;
         for (int i=0;i<20;++i)
         {
             auto r=snapshot(source,family,(float)(i%5)*.25f,false);
