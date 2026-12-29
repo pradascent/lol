@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(LOL VERSION 1.0.0)
+project(LOL VERSION 1.1.0)
 
 include(FetchContent)
 
@@ -8,6 +8,7 @@ FetchContent_Declare(
     JUCE
     GIT_REPOSITORY https://github.com/juce-framework/JUCE.git
     GIT_TAG 8.0.6
+    GIT_SHALLOW TRUE
 )
 
 FetchContent_MakeAvailable(JUCE)
@@ -51,3 +52,10 @@ target_link_libraries(LOL
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags
 )
+
+option(LOL_VERIFY "Build offline checks using the same processor objects as VST3" OFF)
+if(LOL_VERIFY)
+    target_sources(LOL PRIVATE Probe.cpp)
+    add_executable(PearlChecks ProbeMain.cpp)
+    target_link_libraries(PearlChecks PRIVATE LOL)
+endif()

@@ -7,6 +7,7 @@ on:
     branches:
       - main
       - codex/lol-digital-plucks
+      - codex/pearl-violet-mutate-2
 
 jobs:
   build:
@@ -17,13 +18,25 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Configure project
-        run: cmake -S . -B build -A x64
+        run: cmake -S . -B build -A x64 -DLOL_VERIFY=ON
 
       - name: Build LOL VST3
-        run: cmake --build build --config Release
+        run: cmake --build build --config Release --parallel 3
 
       - name: Upload VST3
         uses: actions/upload-artifact@v4
         with:
           name: LOL-VST3
           path: build/LOL_artefacts/Release/VST3/
+
+      - name: Run offline synth checks
+        run: ./build/Release/PearlChecks.exe
+
+      - name: Archive measurements
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Pearl-Checks
+          path: |
+            renders.csv
+            page-*.png

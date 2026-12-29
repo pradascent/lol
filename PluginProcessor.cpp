@@ -466,7 +466,7 @@ public:
             if (super > 0.0f)
                 for (size_t v = 0; v < 4; ++v)
                 {
-                    samples[v % 2] += (float)waveBank.read(1, levelSuper, superPhase[v]) * 0.37f * super;
+                    samples[v % 2] += (float)waveBank.read(1, levelSuper, superPhase[v]) * 0.37f * super * levelAUser;
                     superPhase[v] += superStep[v] * pitch;
                     superPhase[v] -= std::floor(superPhase[v]);
                 }
@@ -762,6 +762,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout LOLAudioProcessor::createPar
 
     layout.push_back(std::make_unique<Float>("PLUCK", "Pluck", 0.0f, 1.0f, 0.0f));
 
+    // Append only. Existing host automation and preset parameter IDs remain stable.
+    layout.push_back(std::make_unique<Float>("MATCH_DB", "Level Match", -12.0f, 9.0f, 0.0f));
     return { layout.begin(), layout.end() };
 }
 
@@ -778,6 +780,12 @@ void LOLAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     oversampledMidi.ensureSize(8192);
     arpMidi.ensureSize(8192);
     limiterGain = 1.0f;
+    fadeLength = juce::jmax(1, (int)(sampleRate * .005));
+    heldOutput = {};
+    fadeLeft = 0;
+    renderedVersion = patchVersion.load();
+    matchGain.reset(sampleRate, .018);
+    matchGain.setCurrentAndTargetValue(juce::Decibels::decibelsToGain(parameters.getRawParameterValue("MATCH_DB")->load()));
     resetArpeggiator();
     synth.setCurrentPlaybackSampleRate(sampleRate);
 
@@ -939,19 +947,35 @@ void LOLAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
 
     // Output gain, then a stereo limiter: it turns loud sounds down instead of
     // clipping them. Instant attack, about 120 ms release, ceiling 0.9.
+    matchGain.setTargetValue(juce::Decibels::decibelsToGain(parameters.getRawParameterValue("MATCH_DB")->load()));
+    const auto version = patchVersion.load(std::memory_order_acquire);
+    if (version != renderedVersion)
+    {
+        renderedVersion = version;
+        fadeLeft = fadeLength;
+    }
     const float limiterRelease = (float)std::exp(-1.0 / (0.12 * getSampleRate()));
     for (int i = 0; i < buffer.getNumSamples(); ++i)
     {
+        const float trim = .88f * matchGain.getNextValue();
         float peak = 0.0f;
         for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
-            peak = juce::jmax(peak, std::abs(buffer.getSample(channel, i) * 0.88f));
+            peak = juce::jmax(peak, std::abs(buffer.getSample(channel, i) * trim));
 
         const float wanted = peak > 0.9f ? 0.9f / peak : 1.0f;
         limiterGain = wanted < limiterGain ? wanted
                                            : wanted + (limiterGain - wanted) * limiterRelease;
 
         for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
-            buffer.setSample(channel, i, buffer.getSample(channel, i) * 0.88f * limiterGain);
+        {
+            // Bridge discrete patch changes from the previous output sample.
+            const float next = buffer.getSample(channel, i) * trim * limiterGain;
+            auto& previous = heldOutput[(size_t)channel];
+            const float out = fadeLeft > 0 ? next + (previous-next) * ((float)fadeLeft/fadeLength) : next;
+            buffer.setSample(channel, i, out);
+            if (fadeLeft <= 1) previous = out;
+        }
+        if (fadeLeft > 0) --fadeLeft;
     }
 
     if (buffer.getNumChannels() > 0)
@@ -1370,6 +1394,23 @@ void LOLAudioProcessor::mutate(int strength)
     }
 }
 
+void LOLAudioProcessor::applyVariation(const Snapshot& changes)
+{
+    Snapshot before;
+    for (const auto& [param,value] : changes)
+    {
+        if (isLocked(param->getParameterID()) || std::abs(param->getValue()-value)<.00001f) continue;
+        before.emplace_back(param,param->getValue());
+        param->beginChangeGesture();
+        param->setValueNotifyingHost(value);
+        param->endChangeGesture();
+    }
+    if (before.empty()) return;
+    patchVersion.fetch_add(1,std::memory_order_release);
+    mutateHistory.push_back(std::move(before));
+    if (mutateHistory.size()>20) mutateHistory.erase(mutateHistory.begin());
+}
+
 void LOLAudioProcessor::undoMutate()
 {
     if (mutateHistory.empty())
@@ -1384,6 +1425,7 @@ void LOLAudioProcessor::undoMutate()
         }
 
     mutateHistory.pop_back();
+    patchVersion.fetch_add(1,std::memory_order_release);
 }
 
 std::shared_ptr<const LOLSample> LOLAudioProcessor::currentSample() const

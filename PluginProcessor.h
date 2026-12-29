@@ -46,6 +46,7 @@ public:
     // Random changes to a few parameters. strength: 0 soft, 1 medium, 2 strong.
     // Message thread only, like undoMutate().
     void mutate(int strength);
+    void applyVariation(const std::vector<std::pair<juce::RangedAudioParameter*,float>>&);
     void undoMutate();
     void randomizeFilter();
     void clearMutateHistory() { mutateHistory.clear(); }
@@ -118,6 +119,11 @@ private:
     std::array<float, 3> ottLevel {}, ottGain { 1.0f, 1.0f, 1.0f };
     int ottCounter = 0;
     bool ottWasOn = false;
+    juce::SmoothedValue<float> matchGain;
+    std::atomic<unsigned> patchVersion {0};
+    unsigned renderedVersion = 0;
+    std::array<float,2> heldOutput {};
+    int fadeLeft=0, fadeLength=1;
     float limiterGain = 1.0f;
 
     juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();

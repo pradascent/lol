@@ -1,0 +1,81 @@
+#include "PluginEditor.h"
+#include "Variation.h"
+#include <iostream>
+#include <fstream>
+#include <set>
+
+int runPearlChecks()
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    using namespace variation;
+    LOLAudioProcessor source;
+    int failures=0, total=0;
+    History h;
+    std::ofstream out("renders.csv");
+    out<<"family,index,seed,style,note,rms_db,peak_db,brightness,width,attack,crest,tail,attempts\n";
+    auto db=[](float v){return 20.f*std::log10(std::max(.0000001f,v));};
+    unsigned root=0x501A2026u;
+    std::mt19937 sequence(root);
+    for (int family=0; family<7; ++family)
+    {
+        float minRms=1, maxRms=0, minMid=1, maxMid=0, maxPeak=0, nearest=100;
+        int n=0,retries=0,bad=0;
+        std::set<int> styles;
+        std::set<Patch> unique;
+        std::vector<Result> local;
+        for (int i=0;i<20;++i)
+        {
+            auto r=snapshot(source,family,(float)(i%5)*.25f,false);
+            unsigned seed=sequence();
+            auto result=search(r,h,seed);
+            if (result.patch.empty()) { ++failures; std::cout<<"EMPTY "<<family<<" "<<i<<std::endl; continue; }
+            for (auto& previous:local) nearest=std::min(nearest,distance(result.patch,previous.patch));
+            local.push_back(result);
+            remember(h,result);
+            styles.insert(result.style);
+            unique.insert(result.patch);
+            retries+=result.attempts-1;
+            for (int note:{36,60,84})
+            {
+                auto m=measure(result.patch,r,note,48000,true);
+                ++total;
+                if (!m.valid || m.rms<.003f || m.peak>=.90f)
+                {
+                    ++bad; ++failures;
+                    std::cout<<"BAD "<<family<<" "<<i<<" "<<note<<" "<<db(m.rms)<<" "<<db(m.peak)<<std::endl;
+                }
+                out<<names[family]<<","<<i<<","<<seed<<","<<result.style<<","<<note<<","<<db(m.rms)<<","<<db(m.peak)
+                   <<","<<m.brightness<<","<<m.width<<","<<m.attackShare<<","<<m.crest<<","<<m.tail<<","<<result.attempts<<"\n";
+                minRms=std::min(minRms,m.rms); maxRms=std::max(maxRms,m.rms);
+                if (note==60) { minMid=std::min(minMid,m.rms); maxMid=std::max(maxMid,m.rms); }
+                maxPeak=std::max(maxPeak,m.peak);
+            }
+            ++n;
+        }
+        if (unique.size()!=20 || styles.size()!=3 || nearest<.05f) ++failures;
+        std::cout<<"PEARL "<<names[family]<<" n="<<n<<" unique="<<unique.size()<<" recipes="<<styles.size()
+                 <<" RMS="<<db(minRms)<<","<<db(maxRms)<<" mid="<<db(minMid)<<","<<db(maxMid)
+                 <<" peak="<<db(maxPeak)<<" bad="<<bad<<" nearest="<<nearest<<" retries="<<retries<<std::endl;
+    }
+    for (int family=0;family<7;++family)
+    {
+        auto r=snapshot(source,family,0,true);
+        r.locks={"CUTOFF","RELEASE","SHAPE_B"};
+        if (!search(r,{},sequence()).patch.empty()) ++failures;
+        int previous=0;
+        for (float chaos:{.1f,.5f,1.f})
+        {
+            r.chaos=chaos;
+            auto x=search(r,{},sequence());
+            if (x.patch.empty()) { ++failures; continue; }
+            for (auto& id:r.locks) if (x.patch.at(id)!=r.source.at(id)) ++failures;
+            int changed=0;
+            for (auto& [id,v]:x.patch) if (std::abs(v-r.source.at(id))>.00001f) ++changed;
+            if (changed<=previous || x.patch.at("SHAPE_A")!=r.source.at("SHAPE_A")) ++failures;
+            previous=changed;
+            std::cout<<"MUTATE "<<names[family]<<" chaos="<<chaos<<" changed="<<changed<<std::endl;
+        }
+    }
+    std::cout<<"SUMMARY renders="<<total<<" failures="<<failures<<std::endl;
+    return failures || total!=420 ? 1:0;
+}
