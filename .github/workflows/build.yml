@@ -32,6 +32,9 @@ jobs:
       - name: Run offline synth checks
         run: ./build/Release/PearlChecks.exe
 
+      - name: Load the built bundle in an independent VST3 host
+        run: ./build/Release/HostCheck.exe build/LOL_artefacts/Release/VST3/LOL.vst3
+
       - name: Archive measurements
         if: always()
         uses: actions/upload-artifact@v4

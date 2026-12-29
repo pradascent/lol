@@ -93,8 +93,9 @@ struct Designer
         p["RESONANCE"] = .04f + unit()*(.14f+.26f*k);
         p["FENV"] = vary(.19f);
         p["FILTER_TYPE"] = chance(f.alternateFilter) ? (r.family==6 ? (float)(1+pick(4)) : 3.f) : 0.f;
-        p["FM"] = 0; p["SUB"] = 0;
+        p["SUB"] = 0;
         p["FM_DEEP"] = chance(f.fm) ? vary(.17f) : 0;
+        p["FM"] = a && b && p["FM_DEEP"] > 0 ? .08f + .5f*p["MOVEMENT"] : 0;
         p["FM_RATIO"] = (float)(1+pick(4));
         p["UNISON"] = chance(f.spread) ? vary(r.family==0 ? .11f : .38f) : 0;
         p["LFO"] = chance(f.lfo) ? vary(.14f) : 0;

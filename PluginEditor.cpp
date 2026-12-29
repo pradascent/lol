@@ -368,6 +368,7 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
     };
     choice(target,"LFO2_TARGET",1,{778,99,235,59});
     button(sync,"Tempo Sync",1,{551,99,205,59},[]{});
+    sync.setClickingTogglesState(true);
     syncLink=std::make_unique<APVTS::ButtonAttachment>(p.parameters,"SYNC",sync);
     sync.onClick=[this]{markCustom();};
     choice(arp,"ARP_MODE",1,{1096,173,523,67});
@@ -470,9 +471,9 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
     feedback.setColour(juce::Label::textColourId,plum);
     feedback.setText("Mutate 2.0",juce::dontSendNotification);
 
+    float scale=juce::jlimit(.84f,2.28f,(float)p.parameters.state.getProperty("uiScale",1.14f));
     setResizable(true,true);setResizeLimits(920,518,2508,1412);
     getConstrainer()->setFixedAspectRatio(1672.0/941.0);
-    float scale=juce::jlimit(.84f,2.28f,(float)p.parameters.state.getProperty("uiScale",1.14f));
     setSize(juce::roundToInt(1100*scale),juce::roundToInt(1100*scale*941/1672));
     showPage(0);timerCallback();startTimerHz(25);
 }
