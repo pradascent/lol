@@ -8,6 +8,7 @@ on:
       - main
       - codex/lol-digital-plucks
       - codex/pearl-violet-mutate-2
+      - codex/lol-canvas-hd
 
 jobs:
   build:
@@ -40,6 +41,36 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Pearl-Checks
-          path: |
-            renders.csv
-            page-*.png
+          path: renders.csv
+
+      - name: Archive Canvas at 100 percent
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Canvas-100
+          compression-level: 0
+          path: page-*-100.png
+
+      - name: Archive Canvas at 125 percent
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Canvas-125
+          compression-level: 0
+          path: page-*-125.png
+
+      - name: Archive Canvas at 150 percent
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Canvas-150
+          compression-level: 0
+          path: page-*-150.png
+
+      - name: Archive Canvas at 200 percent
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Canvas-200
+          compression-level: 0
+          path: page-*-200.png

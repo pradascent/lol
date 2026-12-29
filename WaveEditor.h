@@ -5,6 +5,7 @@ class LOLWaveEditor final : public juce::Component
 {
 public:
     std::function<void()> applied;
+    std::function<void(juce::Graphics&,juce::Rectangle<float>)> drawPaper;
 private:
     using Wave = LOLAudioProcessor::CustomWave;
     class Plot final : public juce::Component
@@ -15,13 +16,13 @@ private:
         void paint(juce::Graphics& g) override
         {
             auto r = getLocalBounds().toFloat().reduced(8);
-            g.fillAll(juce::Colour(0xfffaf6ff));
-            g.setColour(juce::Colour(0xffd7c7eb));
+            g.fillAll(juce::Colour(0xfffdf6f2));
+            g.setColour(juce::Colour(0xffd8cad9));
             for (int i=0;i<=8;++i) { float x=r.getX()+r.getWidth()*i/8; g.drawVerticalLine((int)x,r.getY(),r.getBottom()); }
             for (int i=0;i<=4;++i) { float y=r.getY()+r.getHeight()*i/4; g.drawHorizontalLine((int)y,r.getX(),r.getRight()); }
             juce::Path path;
             for(int i=0;i<256;++i) { float x=r.getX()+r.getWidth()*i/255.0f; float y=r.getCentreY()-wave[(size_t)i]*r.getHeight()*0.48f; if(i==0) path.startNewSubPath(x,y); else path.lineTo(x,y); }
-            g.setColour(juce::Colour(0xff8e08ec)); g.strokePath(path,juce::PathStrokeType(2.5f));
+            g.setColour(juce::Colour(0xff8000cb)); g.strokePath(path,juce::PathStrokeType(2.5f));
         }
         void mouseDown(const juce::MouseEvent& e) override { last=-1; draw(e); }
         void mouseDrag(const juce::MouseEvent& e) override { draw(e); }
@@ -57,15 +58,8 @@ public:
     }
     void paint(juce::Graphics& g) override
     {
-        g.fillAll(juce::Colour(0xfff0e5fc));
-        auto r = getLocalBounds().toFloat().reduced(5.0f);
-        juce::Path frame;
-        frame.addRoundedRectangle(r, 14.0f);
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xfffffaff), 0.0f, r.getY(),
-                                              juce::Colour(0xffe3cdfc), 0.0f, r.getBottom(), false));
-        g.fillPath(frame);
-        g.setColour(juce::Colour(0xff7454bc));
-        g.strokePath(frame, juce::PathStrokeType(1.0f));
+        if (drawPaper) drawPaper(g,getLocalBounds().toFloat().reduced(5));
+        else g.fillAll(juce::Colour(0xfffbf3ef));
         g.setColour(juce::Colour(0xff2c1044));
         g.setFont(juce::Font(juce::FontOptions(15.0f, juce::Font::bold)));
         g.drawText("WAVE EDITOR", 136, 10, 200, 30, juce::Justification::centredLeft);

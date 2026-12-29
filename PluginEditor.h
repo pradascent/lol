@@ -6,6 +6,7 @@ class PearlLook final : public juce::LookAndFeel_V4
 {
 public:
     PearlLook();
+    void drawLinearSlider(juce::Graphics&,int,int,int,int,float,float,float,juce::Slider::SliderStyle,juce::Slider&) override;
     void drawRotarySlider(juce::Graphics&,int,int,int,int,float,float,float,juce::Slider&) override;
     void drawButtonBackground(juce::Graphics&,juce::Button&,const juce::Colour&,bool,bool) override;
     void drawButtonText(juce::Graphics&,juce::TextButton&,bool,bool) override;
@@ -41,6 +42,10 @@ public:
     enum class Type {timbre,filter,envelope};
     LOLGraph(LOLAudioProcessor&, Type);
     std::function<void()> onEdit;
+    void setEnergy(float v)
+    {
+        if(std::abs(energy-v)>.045f || (v==0 && energy!=0)) {energy=v;repaint();}
+    }
     void paint(juce::Graphics&) override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
@@ -52,6 +57,7 @@ private:
     std::vector<const char*> parameterIDs() const;
     LOLAudioProcessor& processor;
     const Type type;
+    float energy=0;
     int dragged=-1;
     std::vector<juce::RangedAudioParameter*> gestures;
 };
@@ -84,8 +90,10 @@ private:
     };
     LOLAudioProcessor& audioProcessor;
     PearlLook look;
-    Panel canvas, scope, motionView, meter, preview;
+    Panel canvas, scope, motionView, meter, preview, filterReadout;
     juce::Image surface;
+    float surfaceScale=0;
+    bool activeScope=false;
     std::array<std::vector<juce::Component*>,5> pages;
     std::vector<std::unique_ptr<Knob>> knobs;
     std::array<Box,3> shapes;
@@ -134,6 +142,7 @@ private:
     void knob(const char*,const char*,int,int,int,int,int);
     void timerCallback() override;
     void drawBase(juce::Graphics&);
+    void drawLabels(juce::Graphics&);
     void drawScope(juce::Graphics&);
     void startVariation(bool);
     void finishVariation();

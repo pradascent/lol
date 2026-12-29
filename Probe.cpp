@@ -12,20 +12,24 @@ int runPearlChecks()
     int failures=0, total=0;
     {
         LOLAudioProcessorEditor editor(source);
-        for (int page=0;page<5;++page)
+        // Logical UI size stays constant. Render at each physical pixel density.
+        editor.setSize(1254,706);
+        for (int page=0; page<5; ++page)
         {
             editor.showPage(page);
-            for (int size : { 920, 1672, 2508 })
+            editor.timerCallback();
+            for (int percent : {100,125,150,200})
             {
-                editor.setSize(size,juce::roundToInt(size*941.0/1672.0));
-                auto image=editor.createComponentSnapshot(editor.getLocalBounds());
-                if (image.getWidth()!=size || image.getHeight()!=editor.getHeight()) ++failures;
-                if (size==1672)
-                {
-                    auto file=juce::File::getCurrentWorkingDirectory().getChildFile("page-"+juce::String(page)+".png");
-                    juce::FileOutputStream stream(file);
-                    if (!stream.openedOk() || !juce::PNGImageFormat().writeImageToStream(image,stream)) ++failures;
-                }
+                const float density=percent*.01f;
+                auto image=editor.createComponentSnapshot(editor.getLocalBounds(),true,density);
+                if (std::abs(image.getWidth()-editor.getWidth()*density)>1.f
+                    || std::abs(image.getHeight()-editor.getHeight()*density)>1.f) ++failures;
+                const auto name="page-"+juce::String(page)+"-"+juce::String(percent)+".png";
+                auto file=juce::File::getCurrentWorkingDirectory().getChildFile(name);
+                juce::FileOutputStream stream(file);
+                if (!stream.openedOk() || !juce::PNGImageFormat().writeImageToStream(image,stream)) ++failures;
+                std::cout<<"CANVAS "<<name<<" pixels="<<image.getWidth()<<"x"<<image.getHeight()
+                         <<" texture="<<editor.surfaceScale<<std::endl;
             }
         }
         editor.showPage(0);
@@ -59,7 +63,7 @@ int runPearlChecks()
         for(auto& [key,v]:generated.source)
             if(std::abs(v-roundtrip.source.at(key))>1.e-4f*std::max(1.f,std::abs(v))) ++failures;
         select(2);
-        std::cout<<"EDITOR snapshots=15 factory=81 generate/mutate/undo/state failures="<<failures<<std::endl;
+        std::cout<<"EDITOR snapshots=20 factory=81 generate/mutate/undo/state failures="<<failures<<std::endl;
     }
     History h;
     std::ofstream out("renders.csv");
