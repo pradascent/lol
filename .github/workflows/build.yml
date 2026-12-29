@@ -21,7 +21,7 @@ jobs:
         run: cmake -S . -B build -A x64 -DLOL_VERIFY=ON
 
       - name: Build LOL VST3
-        run: cmake --build build --config Release --parallel 3
+        run: cmake --build build --config Release --parallel 2
 
       - name: Upload VST3
         uses: actions/upload-artifact@v4

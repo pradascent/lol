@@ -36,6 +36,9 @@ target_sources(LOL
 )
 
 target_compile_features(LOL PRIVATE cxx_std_17)
+if(MSVC)
+    target_compile_options(LOL PRIVATE /MP2)
+endif()
 
 # The synth uses neither embedded browser views nor network transfers.
 target_compile_definitions(LOL PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)

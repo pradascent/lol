@@ -1230,170 +1230,6 @@ void LOLAudioProcessor::setLocked(const juce::String& id, bool shouldBeLocked)
     parameters.state.setProperty("locked", list, nullptr);
 }
 
-void LOLAudioProcessor::randomize(const std::function<void(const char*, float)>& setFloat)
-{
-    auto& random = juce::Random::getSystemRandom();
-    auto range = [&random](float low, float high)
-    {
-        return low + random.nextFloat() * (high - low);
-    };
-
-    // Choose a coherent sound family before varying individual controls.
-    // Values are in parameter units, not normalized. The editor may then
-    // apply a more specific recipe for the selected category.
-    const int family = random.nextInt(6);
-    const int shapesA[] = { 1, 2, 0, 3, 1, 0 };
-    const int shapesB[] = { 2, 1, 3, 0, 4, 4 };
-    setFloat("SHAPE_A", (float)shapesA[family]);
-    setFloat("SHAPE_B", (float)shapesB[family]);
-    setFloat("OSC_MIX", range(0.08f, 0.65f));
-    setFloat("FM", range(0.0f, 0.12f));
-    setFloat("SUB", range(0.04f, 0.35f));
-    setFloat("DRIVE", range(0.0f, 0.18f));
-    setFloat("CUTOFF", range(3500.0f, 15000.0f));
-    setFloat("RESONANCE", range(0.02f, 0.22f));
-    setFloat("MOVEMENT", range(0.0f, 0.3f));
-    setFloat("ATTACK", range(0.003f, 0.08f));
-    setFloat("DECAY", range(0.18f, 1.1f));
-    setFloat("SUSTAIN", range(0.35f, 0.9f));
-    setFloat("RELEASE", range(0.12f, 0.9f));
-    setFloat("OSC_C", 0.0f);
-    setFloat("DETUNE", 0.0f);
-    setFloat("REVERB", range(0.05f, 0.22f));
-    setFloat("UNISON", 0.0f);
-    setFloat("FENV", 0.0f);
-    setFloat("LFO", 0.0f);
-    setFloat("LFO_RATE", range(0.3f, 7.0f));
-    setFloat("LFO2_DEPTH", 0.0f);
-    setFloat("FM_DEEP", 0.0f);
-    setFloat("FM_RATIO", 1.0f);
-    setFloat("NOISE", 0.0f);
-    setFloat("PITCH_ENV", 0.0f);
-    setFloat("PLUCK", 0.0f);
-    setFloat("FILTER_TYPE", 0.0f);
-    setFloat("CHORUS", 0.0f);
-    setFloat("DELAY", 0.0f);
-    setFloat("FOLD", 0.0f);
-
-    switch (family)
-    {
-        case 0: // Wide analog
-            setFloat("UNISON", range(0.45f, 0.95f));
-            setFloat("CHORUS", range(0.2f, 0.65f));
-            setFloat("OSC_C", range(0.1f, 0.35f));
-            setFloat("DETUNE", 12.0f);
-            break;
-        case 1: // Hollow resonant
-            setFloat("FILTER_TYPE", 1.0f);
-            setFloat("CUTOFF", range(700.0f, 3200.0f));
-            setFloat("RESONANCE", range(0.35f, 0.7f));
-            setFloat("LFO", range(0.15f, 0.55f));
-            break;
-        case 2: // Metallic FM
-            setFloat("FM_DEEP", range(0.25f, 0.75f));
-            setFloat("FM_RATIO", random.nextBool() ? 3.5f : 7.0f);
-            setFloat("SUSTAIN", range(0.0f, 0.25f));
-            setFloat("DECAY", range(0.5f, 2.2f));
-            setFloat("RELEASE", range(0.3f, 1.4f));
-            setFloat("DELAY", range(0.1f, 0.4f));
-            break;
-        case 3: // Soft pluck
-            setFloat("PLUCK", range(0.18f, 0.7f));
-            setFloat("CUTOFF", range(400.0f, 2200.0f));
-            setFloat("FENV", range(0.45f, 0.85f));
-            setFloat("SUSTAIN", range(0.0f, 0.12f));
-            setFloat("DECAY", range(0.15f, 0.55f));
-            setFloat("PITCH_ENV", range(0.0f, 0.2f));
-            break;
-        case 4: // Driven movement
-            setFloat("FOLD", range(0.2f, 0.6f));
-            setFloat("DRIVE", range(0.15f, 0.4f));
-            setFloat("LFO", range(0.3f, 0.8f));
-            setFloat("RESONANCE", range(0.2f, 0.5f));
-            break;
-        case 5: // Airy sustained
-            setFloat("NOISE", range(0.03f, 0.15f));
-            setFloat("ATTACK", range(0.3f, 1.2f));
-            setFloat("RELEASE", range(1.0f, 3.0f));
-            setFloat("SUSTAIN", range(0.65f, 0.95f));
-            setFloat("CHORUS", range(0.3f, 0.8f));
-            setFloat("REVERB", range(0.25f, 0.55f));
-            break;
-    }
-}
-
-void LOLAudioProcessor::mutate(int strength)
-{
-    strength = juce::jlimit(0, 2, strength);
-    auto& random = juce::Random::getSystemRandom();
-    auto real = [this](const char* id) { return parameters.getRawParameterValue(id)->load(); };
-
-    // Strong mutations reshape the filter; softer settings retain more of the sound.
-    struct Target { const char* id; float step, low, high; };
-    const Target targets[] = {
-        { "CUTOFF",   1.4f,  80.0f, 18000.0f },   // step is in octaves
-        { "OSC_MIX",  0.10f, 0.0f, 0.6f },
-        { "MOVEMENT", 0.12f, 0.0f, 0.7f },
-        { "DECAY",    0.20f, 0.05f, 4.0f },        // step is a fraction of the value
-        { "RELEASE",  0.20f, 0.05f, 4.0f },        // same
-        { "PLUCK",    0.22f, 0.0f, 1.0f },
-        { "UNISON",   0.12f, 0.0f, 0.8f },
-        { "SUB",      0.08f, 0.0f, 0.6f },
-        { "FENV",     0.10f, 0.0f, 0.7f },
-        { "CHORUS",   0.15f, 0.0f, 0.7f },
-        { "DELAY",    0.08f, 0.0f, 0.4f },
-        { "REVERB",   0.08f, 0.0f, 0.4f } };
-
-    std::vector<Target> candidates;
-    for (const auto& target : targets)
-    {
-        const juce::String id(target.id);
-        // Anything that is switched off stays off.
-        const bool off = real(target.id) <= 0.0f && id != "OSC_MIX" && id != "MOVEMENT";
-        if (!off && !isLocked(id))
-            candidates.push_back(target);
-    }
-
-    Snapshot before;
-    const int howMany[] = { 2, 4, 9 };
-    const float amount[] = { 0.5f, 1.2f, 2.8f };
-
-    for (int n = 0; n < howMany[strength] && !candidates.empty(); ++n)
-    {
-        const int index = random.nextInt((int)candidates.size());
-        const auto target = candidates[(size_t)index];
-        candidates.erase(candidates.begin() + index);
-
-        const juce::String id(target.id);
-        auto* parameter = parameters.getParameter(id);
-        const float old = real(target.id);
-        const float shift = (random.nextFloat() * 2.0f - 1.0f) * target.step * amount[strength];
-
-        float value = old + shift;
-        if (id == "CUTOFF")
-            value = old * std::pow(2.0f, shift);
-        else if (id == "DECAY" || id == "RELEASE")
-            value = old * (1.0f + shift);
-
-        // A value already outside the safe range must not jump into it.
-        value = juce::jlimit(juce::jmin(target.low, old), juce::jmax(target.high, old), value);
-        if (id == "CUTOFF" && real("FILTER_TYPE") > 0.5f)
-            value = juce::jmin(value, juce::jmax(old, 6000.0f));
-
-        before.push_back({ parameter, parameter->getValue() });
-        parameter->beginChangeGesture();
-        parameter->setValueNotifyingHost(parameter->convertTo0to1(value));
-        parameter->endChangeGesture();
-    }
-
-    if (!before.empty())
-    {
-        mutateHistory.push_back(std::move(before));
-        if (mutateHistory.size() > 20)
-            mutateHistory.erase(mutateHistory.begin());
-    }
-}
-
 void LOLAudioProcessor::applyVariation(const Snapshot& changes)
 {
     Snapshot before;
@@ -1500,6 +1336,10 @@ void LOLAudioProcessor::setStateInformation(const void* data, int size)
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, size));
     if (xml && xml->hasTagName(parameters.state.getType()))
     {
+        // Old projects have no level matching and must return to unity.
+        if (xml->getChildByAttribute("id", "MATCH_DB") == nullptr)
+            if (auto* trim = parameters.getParameter("MATCH_DB"))
+                trim->setValueNotifyingHost(trim->getDefaultValue());
         parameters.replaceState(juce::ValueTree::fromXml(*xml));
         restoreCustomWaves();
     }
@@ -1514,27 +1354,20 @@ juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()
 void LOLAudioProcessor::randomizeFilter()
 {
     auto& rng = juce::Random::getSystemRandom();
-    Snapshot before;
+    Snapshot changes;
     auto change = [&](const char* id, float value)
     {
         if (isLocked(id)) return;
         auto* p = parameters.getParameter(id);
         if (!p) return;
-        before.push_back({p, p->getValue()});
-        p->beginChangeGesture();
-        p->setValueNotifyingHost(p->convertTo0to1(value));
-        p->endChangeGesture();
+        changes.emplace_back(p,p->convertTo0to1(value));
     };
     change("CUTOFF", 100.0f * std::pow(180.0f, rng.nextFloat()));
     change("RESONANCE", 0.15f + 0.75f * rng.nextFloat());
     change("FILTER_TYPE", (float)rng.nextInt(5));
     change("DRIVE", 0.15f + 0.65f * rng.nextFloat());
     change("SLOPE", (float)rng.nextInt(2));
-    if (!before.empty())
-    {
-        mutateHistory.push_back(std::move(before));
-        if (mutateHistory.size() > 20) mutateHistory.erase(mutateHistory.begin());
-    }
+    applyVariation(changes);
 }
 
 LOLAudioProcessor::CustomWave LOLAudioProcessor::getCustomWave(int osc) const

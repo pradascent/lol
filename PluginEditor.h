@@ -66,6 +66,7 @@ public:
     void paint(juce::Graphics&) override;
     void showPage(int);
 private:
+    friend int runPearlChecks();
     using APVTS = juce::AudioProcessorValueTreeState;
     using Button = juce::TextButton;
     using Box = juce::ComboBox;

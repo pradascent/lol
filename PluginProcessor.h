@@ -41,17 +41,14 @@ public:
     void setStateInformation(const void*, int) override;
 
     juce::AudioProcessorValueTreeState parameters;
-    // Values are written through set(), in the parameter's own units.
-    void randomize(const std::function<void(const char*, float)>& set);
-    // Random changes to a few parameters. strength: 0 soft, 1 medium, 2 strong.
-    // Message thread only, like undoMutate().
-    void mutate(int strength);
+    // Message thread only. Values are normalised for the host.
     void applyVariation(const std::vector<std::pair<juce::RangedAudioParameter*,float>>&);
     void undoMutate();
     void randomizeFilter();
+    bool canUndo() const { return !mutateHistory.empty(); }
     void clearMutateHistory() { mutateHistory.clear(); }
 
-    // Locked parameters are left alone by presets, New Random and Mutate.
+    // Locked parameters are left alone by presets, Generate and Mutate.
     // Message thread only. Saved with the project.
     bool isLocked(const juce::String& id) const;
     void setLocked(const juce::String& id, bool shouldBeLocked);

@@ -333,7 +333,8 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
         o.dialogTitle="LOL";o.dialogBackgroundColour=pale;
         auto* wave=new LOLWaveEditor(audioProcessor);
         wave->setLookAndFeel(&look);
-        wave->applied=[safe=juce::Component::SafePointer<LOLAudioProcessorEditor>(this)]{
+        juce::Component::SafePointer<LOLAudioProcessorEditor> safe(this);
+        wave->applied=[safe]{
             if(safe){safe->graphKey=-1;safe->markCustom();}
         };
         o.content.setOwned(wave);o.useNativeTitleBar=true;
@@ -587,6 +588,7 @@ void LOLAudioProcessorEditor::timerCallback()
 {
     if(active && active->ready.load(std::memory_order_acquire))finishVariation();
     ++tick;
+    undo.setEnabled(audioProcessor.canUndo() && !active);
     const auto& state=audioProcessor.parameters.state;
     const auto user=state.getProperty("userPreset","").toString();
     int id=(int)state.getProperty("presetIndex",-1)+1;
@@ -645,6 +647,7 @@ void LOLAudioProcessorEditor::startVariation(bool isMutation)
     const float k=(float)chaos.getValue()*.01f;
     if(isMutation&&k==0){feedback.setText("Chaos is 0%",juce::dontSendNotification);return;}
     active=std::make_shared<Task>();
+    family.setEnabled(false); chaos.setEnabled(false);
     active->request=variation::snapshot(audioProcessor,family.getSelectedId()-1,k,isMutation);
     generate.setEnabled(false); mutate.setEnabled(false);
     feedback.setText("Checking...",juce::dontSendNotification);
@@ -657,7 +660,7 @@ void LOLAudioProcessorEditor::startVariation(bool isMutation)
 void LOLAudioProcessorEditor::finishVariation()
 {
     auto job=std::move(active);
-    generate.setEnabled(true);mutate.setEnabled(true);
+    generate.setEnabled(true);mutate.setEnabled(true);family.setEnabled(true);chaos.setEnabled(true);
     auto& result=job->result;
     if(result.patch.empty()){feedback.setText("No safe match",juce::dontSendNotification);return;}
     auto current=variation::snapshot(audioProcessor,job->request.family,job->request.chaos,false);

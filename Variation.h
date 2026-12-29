@@ -106,14 +106,14 @@ struct Designer
         switch (r.family*3 + style)
         {
             case 0: // rounded 808
-                p["SHAPE_A"]=0; p["SUB"]=vary(.44f); p["PITCH_ENV"]=vary(.19f);
+                p["SHAPE_A"]=0; p["SUB"]=vary(.44f); p["CUTOFF"]=std::max(1150.f,p["CUTOFF"]); p["PITCH_ENV"]=vary(.19f);
                 p["DECAY"]=vary(1.13f); p["DRIVE"]=vary(.18f); p["SUSTAIN"]=.12f; break;
             case 1: // detuned reese
                 p["SHAPE_A"]=1; p["SHAPE_B"]=1; p["MOVEMENT"]=.56f+.38f*unit();
                 p["UNISON"]=vary(.29f); p["SUB"]=.29f; p["DIST"]=vary(.14f); break;
             case 2: // plucked acid
-                p["SHAPE_A"]=2; p["CUTOFF"]=vary(520); p["FENV"]=vary(.49f);
-                p["RESONANCE"]=.34f+.28f*unit(); p["DECAY"]=vary(.29f); p["SLOPE"]=1; break;
+                p["SHAPE_A"]=2; p["CUTOFF"]=vary(870,.58f); p["FENV"]=vary(.49f);
+                p["RESONANCE"]=.31f+.22f*unit(); p["DECAY"]=vary(.29f); p["SLOPE"]=1; break;
             case 3: // stacked saw
                 p["SHAPE_A"]=1; p["SUPER"]=vary(.33f); p["UNISON"]=vary(.48f); break;
             case 4: // hollow square
@@ -143,7 +143,7 @@ struct Designer
             case 12: // slow strings
                 p["SHAPE_A"]=1; p["SUPER"]=vary(.24f); p["CUTOFF"]=vary(1540); break;
             case 13: // moving choir
-                p["SHAPE_A"]=2; p["FILTER_TYPE"]=4; p["CUTOFF"]=vary(1100);
+                p["SHAPE_A"]=2; p["FILTER_TYPE"]=4; p["CUTOFF"]=vary(780,.62f);
                 p["LFO"]=vary(.19f); p["FENV"]=.055f; break;
             case 14: // air
                 p["SHAPE_A"]=3; p["NOISE"]=vary(.062f); p["LFO2_TARGET"]=4;
@@ -336,10 +336,10 @@ inline Result search(const Request& r, const History& past, unsigned seed,
     Designer designer(seed);
     const int start=designer.pick(3);
     const auto stopped=[&]{return cancel && cancel->load();};
-    for (int i=0;i<14 && !stopped();++i)
+    for (int i=0;i<36 && !stopped();++i)
     {
         int style=(start+i)%3;
-        if (!r.mutate && !past.empty() && past.back().family==r.family && past.back().style==style) continue;
+        if (i<9 && !r.mutate && !past.empty() && past.back().family==r.family && past.back().style==style) continue;
         auto p=designer.propose(r,style);
         const float minimum=r.mutate ? .002f+.061f*r.chaos : .46f;
         if (distance(p,r.source)<minimum) continue;
@@ -349,21 +349,33 @@ inline Result search(const Request& r, const History& past, unsigned seed,
         if (repeat) continue;
         auto m=measure(p,r,60);
         if (!m.valid || stopped()) continue;
+        for (auto& old:past)
+            if (m.distance(old.metrics)<(r.mutate?.001f+.022f*r.chaos:.078f))
+            { repeat=true; break; }
+        if (repeat) continue;
+        auto bass=measure(p,r,36);
+        if (!bass.valid || stopped()) continue;
+        auto high=measure(p,r,84);
+        if (!high.valid || stopped()) continue;
+        const float quiet=std::min({bass.rms,m.rms,high.rms});
+        const float loud=std::max({bass.rms,m.rms,high.rms});
+        const float maximumPeak=std::max({bass.peak,m.peak,high.peak});
+        // Don't try to fix a badly unbalanced patch with a master gain change.
+        if (!r.mutate && loud>3.75f*quiet) continue;
+        float gain=1;
         if (!r.locks.count("MATCH_DB"))
         {
             const float limit=r.mutate ? 2.5f*r.chaos : 9.f;
-            const float delta=std::clamp(20.f*std::log10(.065f/m.rms),-limit,limit);
+            const float reference=std::sqrt(m.rms*std::sqrt(bass.rms*high.rms));
+            const float desired=std::min({.063f/reference,.62f/maximumPeak,.104f/loud});
+            const float delta=std::clamp(20.f*std::log10(desired),-limit,limit);
             const float old=p["MATCH_DB"];
-            p["MATCH_DB"]=std::clamp(old+std::min(delta,20.f*std::log10(.71f/m.peak)),-12.f,9.f);
-            const float gain=std::pow(10.f,(p["MATCH_DB"]-old)/20.f);
+            p["MATCH_DB"]=std::clamp(old+delta,-12.f,9.f);
+            gain=std::pow(10.f,(p["MATCH_DB"]-old)/20.f);
             m.rms*=gain; m.peak*=gain;
         }
-        if (m.rms<(r.mutate?.004f:.023f) || m.rms>.16f || m.peak>=.89f) continue;
-        for (auto& old:past)
-            if (m.distance(old.metrics)<(r.mutate?.001f+.022f*r.chaos:.088f))
-            { repeat=true; break; }
-        if (repeat) continue;
-        if (!measure(p,r,36).valid || stopped() || !measure(p,r,84).valid) continue;
+        if (quiet*gain<(r.mutate?.003f:.021f) || loud*gain>(r.mutate?.18f:.12f)
+            || maximumPeak*gain>=.82f) continue;
         return {std::move(p),m,style,i+1,r.family};
     }
     return {};

@@ -28,7 +28,38 @@ int runPearlChecks()
                 }
             }
         }
-        std::cout<<"EDITOR snapshots=15 failures="<<failures<<std::endl;
+        editor.showPage(0);
+        auto select=[&](int id){
+            editor.presetBox.setSelectedId(id,juce::dontSendNotification);
+            editor.selectPreset();
+            if ((int)source.parameters.state.getProperty("presetIndex")!=id-1) ++failures;
+        };
+        for (int id=1; id<=81; ++id) select(id);
+        select(2);
+        auto base=snapshot(source,2,.5f,false);
+        auto trigger=[&](bool mutate){
+            editor.startVariation(mutate);
+            if(!editor.active){ ++failures;return; }
+            for (int i=0;i<5000 && !editor.active->ready.load();++i) juce::Thread::sleep(2);
+            if(editor.active->ready.load()) editor.finishVariation();
+            else ++failures;
+        };
+        trigger(false);
+        auto generated=snapshot(source,2,.5f,false);
+        if (distance(generated.source,base.source)<.05f) ++failures;
+        trigger(true);
+        if (distance(snapshot(source,2,.5f,false).source,generated.source)<.001f) ++failures;
+        source.undoMutate();
+        if (distance(snapshot(source,2,.5f,false).source,generated.source)>.0001f) ++failures;
+        juce::MemoryBlock state;
+        source.getStateInformation(state);
+        LOLAudioProcessor recovered;
+        recovered.setStateInformation(state.getData(),(int)state.getSize());
+        auto roundtrip=snapshot(recovered,2,.5f,false);
+        for(auto& [key,v]:generated.source)
+            if(std::abs(v-roundtrip.source.at(key))>1.e-4f*std::max(1.f,std::abs(v))) ++failures;
+        select(2);
+        std::cout<<"EDITOR snapshots=15 factory=81 generate/mutate/undo/state failures="<<failures<<std::endl;
     }
     History h;
     std::ofstream out("renders.csv");

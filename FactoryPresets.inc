@@ -38,10 +38,10 @@ void LOLAudioProcessorEditor::markCustom()
 void LOLAudioProcessorEditor::refreshPresets()
 {
     presetBox.clear(juce::dontSendNotification);
-    for (const auto& category : categories)
+    for (const auto& group : categories)
     {
-        presetBox.addSectionHeading(category.name);
-        for (int index : category.presets)
+        presetBox.addSectionHeading(group.name);
+        for (int index : group.presets)
             presetBox.addItem(presetNames[index], index + 1);
     }
 
