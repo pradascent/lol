@@ -95,6 +95,7 @@ private:
     Box presetBox, family, target, arp, speed, octaves, distortion, slope, category;
     Button previous,next,save,undo,bright,edit,randomFilter,sync,generate,mutate;
     Button favourite,onlyFavourites,remove,surprise;
+    Button dnaButton;
     std::vector<std::unique_ptr<APVTS::ComboBoxAttachment>> boxes;
     std::unique_ptr<APVTS::ButtonAttachment> syncLink;
     LOLGraph timbreGraph,filterGraph,envelopeGraph;

@@ -455,6 +455,31 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
     generate.setComponentID("generate");
     button(mutate,"MUTATE",-1,{1234,720,397,94},[this]{startVariation(true);});
     mutate.setComponentID("hero");
+    button(dnaButton,"DNA",-1,{1234,815,85,41},[this]{
+        const char* ids[]={"DNA_UNIQUENESS","DNA_AGGRESSION","DNA_MOTION","DNA_CLARITY","DNA_EXPERIMENT"};
+        const char* names[]={"Uniqueness","Aggression","Motion","Clarity","Experiment"};
+        juce::PopupMenu menu;
+        for(int i=0;i<5;++i)
+        {
+            juce::PopupMenu sub;
+            for(int j=0;j<=10;++j)
+                sub.addItem(1+i*11+j,juce::String(j*10)+"%",true,
+                            std::abs(raw(ids[i])-j*.1f)<.049f);
+            menu.addSubMenu(names[i],sub);
+        }
+        auto safe=juce::Component::SafePointer<LOLAudioProcessorEditor>(this);
+        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&dnaButton),
+            [safe](int result){
+                if(safe==nullptr || result<1 || result>55) return;
+                const char* keys[]={"DNA_UNIQUENESS","DNA_AGGRESSION","DNA_MOTION","DNA_CLARITY","DNA_EXPERIMENT"};
+                auto* param=safe->audioProcessor.parameters.getParameter(keys[(result-1)/11]);
+                if(param==nullptr) return;
+                param->beginChangeGesture();
+                param->setValueNotifyingHost(((result-1)%11)*.1f);
+                param->endChangeGesture();
+                safe->markCustom();
+            });
+    });
     place(chaos,-1,{1321,815,228,41});chaos.setRange(0,100,1);
     chaos.setSliderStyle(juce::Slider::LinearHorizontal);
     chaos.setTextBoxStyle(juce::Slider::NoTextBox,true,0,0);
