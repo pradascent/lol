@@ -177,6 +177,34 @@ struct Designer
             if (c) p["OSC_C_SEMI"]=chance(.55f) ? 7.f : -5.f;
             p["OTT"]=unit()*.23f;
         }
+        // DNA controls bias recipes, without changing the playback DSP.
+        auto dna = [&](const char* id) {
+            auto it = r.source.find(id);
+            return it == r.source.end() ? .5f : std::clamp(it->second,0.f,1.f);
+        };
+        for (auto id : {"DNA_UNIQUENESS","DNA_AGGRESSION","DNA_MOTION","DNA_CLARITY","DNA_EXPERIMENT"})
+            if (r.source.count(id)) p[id] = dna(id);
+        const float aggression = dna("DNA_AGGRESSION");
+        const float motion = dna("DNA_MOTION");
+        const float clarity = dna("DNA_CLARITY");
+        const float experiment = dna("DNA_EXPERIMENT");
+        for (auto id : {"FM_DEEP","DRIVE","DIST","FOLD"})
+            p[id] *= .35f + 1.3f * aggression;
+        for (auto id : {"MOVEMENT","LFO","LFO2_DEPTH"})
+            p[id] *= .25f + 1.5f * motion;
+        if (clarity > .5f)
+        {
+            const float clean = 2.f * (clarity - .5f);
+            p["OSC_C"] *= 1.f - .45f * clean;
+            p["NOISE"] *= 1.f - .55f * clean;
+            p["RESONANCE"] *= 1.f - .25f * clean;
+            p["REVERB"] *= 1.f - .3f * clean;
+        }
+        if (experiment > .5f && chance(experiment - .5f))
+        {
+            p["MORPH"] = std::max(p["MORPH"], unit() * experiment * .5f);
+            if (b && a) p["SHAPE_B"] = (float)pick(5);
+        }
         for (auto& [id,v] : p)
         {
             if (id=="CUTOFF") v=std::clamp(v,180.f,17500.f);
@@ -342,7 +370,9 @@ inline Result search(const Request& r, const History& past, unsigned seed,
         int style=(start+i)%3;
         if (i<9 && !r.mutate && !past.empty() && past.back().family==r.family && past.back().style==style) continue;
         auto p=designer.propose(r,style);
-        const float minimum=r.mutate ? .002f+.061f*r.chaos : .46f;
+        const auto dnaIt = r.source.find("DNA_UNIQUENESS");
+        const float uniqueness = dnaIt == r.source.end() ? .5f : std::clamp(dnaIt->second,0.f,1.f);
+        const float minimum=(r.mutate ? .002f+.061f*r.chaos : .46f) * (.65f+.7f*uniqueness);
         if (distance(p,r.source)<minimum) continue;
         bool repeat=false;
         for (auto& old:past)
