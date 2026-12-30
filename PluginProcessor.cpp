@@ -764,6 +764,11 @@ juce::AudioProcessorValueTreeState::ParameterLayout LOLAudioProcessor::createPar
 
     // Append only. Existing host automation and preset parameter IDs remain stable.
     layout.push_back(std::make_unique<Float>("MATCH_DB", "Level Match", -12.0f, 9.0f, 0.0f));
+    layout.push_back(std::make_unique<Float>("DNA_UNIQUENESS", "DNA UNIQUENESS", 0.0f, 1.0f, 0.5f));
+    layout.push_back(std::make_unique<Float>("DNA_AGGRESSION", "DNA AGGRESSION", 0.0f, 1.0f, 0.5f));
+    layout.push_back(std::make_unique<Float>("DNA_MOTION", "DNA MOTION", 0.0f, 1.0f, 0.5f));
+    layout.push_back(std::make_unique<Float>("DNA_CLARITY", "DNA CLARITY", 0.0f, 1.0f, 0.5f));
+    layout.push_back(std::make_unique<Float>("DNA_EXPERIMENT", "DNA EXPERIMENT", 0.0f, 1.0f, 0.5f));
     return { layout.begin(), layout.end() };
 }
 
