@@ -9,6 +9,7 @@ on:
       - codex/lol-digital-plucks
       - codex/pearl-violet-mutate-2
       - codex/lol-canvas-hd
+      - codex/canvas-hd-1152
 
 jobs:
   build:
@@ -24,53 +25,37 @@ jobs:
       - name: Build LOL VST3
         run: cmake --build build --config Release --parallel 2
 
+      - name: Stage Windows bundle
+        run: |
+          New-Item -ItemType Directory -Path dist
+          Copy-Item -Recurse build/LOL_artefacts/Release/VST3/LOL.vst3 dist/
+
       - name: Upload VST3
         uses: actions/upload-artifact@v4
         with:
           name: LOL-VST3
-          path: build/LOL_artefacts/Release/VST3/
+          path: dist/
+          if-no-files-found: error
 
-      - name: Run offline synth checks
+      - name: Check editor and sound
         run: ./build/Release/PearlChecks.exe
 
-      - name: Load the built bundle in an independent VST3 host
-        run: ./build/Release/HostCheck.exe build/LOL_artefacts/Release/VST3/LOL.vst3
+      - name: Load the bundle in an independent VST3 host
+        if: ${{ !cancelled() }}
+        run: ./build/Release/HostCheck.exe dist/LOL.vst3
 
-      - name: Archive measurements
+      - name: Inspect tab rendering
         if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Pearl-Checks
-          path: renders.csv
-
-      - name: Archive Canvas at 100 percent
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Canvas-100
-          compression-level: 0
-          path: page-*-100.png
-
-      - name: Archive Canvas at 125 percent
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Canvas-125
-          compression-level: 0
-          path: page-*-125.png
-
-      - name: Archive Canvas at 150 percent
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Canvas-150
-          compression-level: 0
-          path: page-*-150.png
-
-      - name: Archive Canvas at 200 percent
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: Canvas-200
-          compression-level: 0
-          path: page-*-200.png
+        run: |
+          Write-Output "::group::JUCE editor test frames (JPEG)"
+          foreach ($n in 0..4) {
+            $file = "tab-$n.jpg"
+            if (Test-Path $file) {
+              $data = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path $file).Path))
+              for ($i=0; $i -lt $data.Length; $i+=4096) {
+                $part = $data.Substring($i,[Math]::Min(4096, $data.Length-$i))
+                Write-Output "FRAME$n $part"
+              }
+            }
+          }
+          Write-Output "::endgroup::"

@@ -29,7 +29,7 @@ int main(int argc, char** argv)
         return fail("expected stereo output and editor");
     {
         std::unique_ptr<juce::AudioProcessorEditor> editor(instrument->createEditorIfNeeded());
-        if (!editor || editor->getWidth() < 1 || editor->getHeight() < 1)
+        if (!editor || editor->getWidth() != 1152 || editor->getHeight() != 648)
             return fail("cannot create editor");
         std::cout << "VST3 HOST " << desc.name << " editor=" << editor->getWidth() << "x"
                   << editor->getHeight() << " parameters=" << instrument->getParameters().size() << std::endl;

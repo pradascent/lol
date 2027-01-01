@@ -42,10 +42,8 @@ public:
     enum class Type {timbre,filter,envelope};
     LOLGraph(LOLAudioProcessor&, Type);
     std::function<void()> onEdit;
-    void setEnergy(float v)
-    {
-        if(std::abs(energy-v)>.045f || (v==0 && energy!=0)) {energy=v;repaint();}
-    }
+    void updateShape();
+    void animate(float rms,float dt);
     void paint(juce::Graphics&) override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
@@ -57,7 +55,11 @@ private:
     std::vector<const char*> parameterIDs() const;
     LOLAudioProcessor& processor;
     const Type type;
-    float energy=0;
+    static constexpr int points=192;
+    std::array<float,points+1> shapeNow {},shapeGoal {};
+    float energy=0, motion=0, gainNow=0, gainGoal=0;
+    bool initialShape=true, morphing=false;
+    void drawRibbon(juce::Graphics&,juce::Rectangle<float>);
     int dragged=-1;
     std::vector<juce::RangedAudioParameter*> gestures;
 };
@@ -91,9 +93,14 @@ private:
     LOLAudioProcessor& audioProcessor;
     PearlLook look;
     Panel canvas, scope, motionView, meter, preview, filterReadout;
-    juce::Image surface;
+    // Five independent centre panels and a shared header and footer.
+    // These layers contain only surface relief, never text or live controls.
+    std::array<juce::Image,7> paper;
+    int layerBuilds=0;
     float surfaceScale=0;
     bool activeScope=false;
+    int lastScopePosition=-1;
+    float staleTime=0;
     std::array<std::vector<juce::Component*>,5> pages;
     std::vector<std::unique_ptr<Knob>> knobs;
     std::array<Box,3> shapes;
@@ -126,7 +133,13 @@ private:
     std::array<float,512> trace {};
     std::array<float,30> bars {};
     double graphKey=-1;
-    int tick=0;
+    unsigned tick=0;
+    double lastFrame=0;
+    std::array<float,2> lfoPhase {};
+    std::array<float,512> hann {};
+    std::array<int,3> meterState {-1,-1,-1};
+    std::array<float,4> oldFilter {},oldEnvelope {},lastRoutes {};
+    juce::String lockState;
     struct Task
     {
         variation::Request request;
@@ -141,7 +154,8 @@ private:
     void choice(Box&,const char*,int,Rect);
     void knob(const char*,const char*,int,int,int,int,int);
     void timerCallback() override;
-    void drawBase(juce::Graphics&);
+    void drawBase(juce::Graphics&,int);
+    void updateControls();
     void drawLabels(juce::Graphics&);
     void drawScope(juce::Graphics&);
     void startVariation(bool);

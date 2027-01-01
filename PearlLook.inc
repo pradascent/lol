@@ -1,5 +1,5 @@
 // Canvas Edition. JUCE draws all text, dials and controls in logical coordinates.
-#include "CanvasPaint.h"
+#include "Enamel.h"
 namespace
 {
 using G=juce::Graphics;
@@ -11,7 +11,9 @@ using namespace canvasPaint;
 const C ink(0xff21154a), violet(0xff8406d6), plum(0xff583270), white(0xffffffff), pale(0xfffbf3ef);
 juce::Font font(float size,bool bold=true)
 {
-    return juce::Font(juce::FontOptions(size,bold ? juce::Font::bold : juce::Font::plain));
+    auto face=juce::Font(juce::FontOptions("Segoe UI",size*1.12f,bold ? juce::Font::bold : juce::Font::plain));
+    face.setHorizontalScale(.87f);
+    return face;
 }
 void text(G& g,const juce::String& s,R r,float h,C colour=ink,int align=J::centred)
 {
@@ -35,11 +37,11 @@ void line(G& g,const juce::Path& p,float w,C c)
     g.strokePath(p,juce::PathStrokeType(w,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
 }
 
-// Four transparent brush swatches and a seamless linen weave, shared between
+// Pigment swatches, relief materials and a seamless weave shared between
 // instances. No rasterised lettering, control faces or whole-screen images.
 struct Materials
 {
-    juce::Image weave;
+    juce::Image weave,cap,jewel;
     std::array<juce::Image,4> paint;
     Materials()
     {
@@ -52,6 +54,8 @@ struct Materials
             });
             return result;
         };
+        cap=make(600,600,[](auto write){enamel(false,600,600,write);});
+        jewel=make(1080,360,[](auto write){enamel(true,1080,360,write);});
         weave=make(tile,tile,[](auto write){linen(write);});
         for(int i=0;i<4;++i)
             paint[(size_t)i]=make(sw,sh,[i](auto write){impasto((Pigment)i,write);});
@@ -73,6 +77,14 @@ void dab(G& g,Pigment id,float cx,float cy,float width,float height,float angle,
     g.drawImageTransformed(materials().paint[(size_t)id],
         juce::AffineTransform::translation(-sw*.5f,-sh*.5f).scaled(width/sw,height/sh).rotated(angle).translated(cx,cy));
 }
+void inlay(G& g,const juce::Image& image,R face,float opacity)
+{
+    G::ScopedSaveState save(g);
+    g.setImageResamplingQuality(G::highResamplingQuality);
+    g.setOpacity(opacity);
+    g.drawImageTransformed(image,juce::AffineTransform::scale(face.getWidth()/image.getWidth(),
+                          face.getHeight()/image.getHeight()).translated(face.getX(),face.getY()));
+}
 void panel(G& g,R r,float radius=49,float ripple=4)
 {
     const float x=r.getX(), y=r.getY(), w=r.getWidth(), h=r.getHeight(), b=y+h, end=x+w;
@@ -87,13 +99,13 @@ void panel(G& g,R r,float radius=49,float ripple=4)
     p.cubicTo(x+ripple,y+h*.6f,x-ripple,y+h*.38f,x,y+radius);
     p.quadraticTo(x,y,x+radius,y);
     p.closeSubPath();
-    for(int i=10;i>=1;--i)
+    for(int i=14;i>=1;--i)
     {
         auto shadow=p;
-        shadow.applyTransform(juce::AffineTransform::translation(0,4.f));
-        line(g,shadow,2.1f*i,C(0x0d52395e));
+        shadow.applyTransform(juce::AffineTransform::translation(1.f,4.6f));
+        line(g,shadow,1.8f*i,C(0x0c5d3c65));
     }
-    gradient(g,r,C(0xfff8eff1),C(0xfffaf3ef),C(0xfff2e7ec),.49f);
+    gradient(g,r,C(0xfff8eeeb),C(0xfffbf4ef),C(0xfff6ebee),.49f);
     g.fillPath(p);
     G::ScopedSaveState save(g);
     g.reduceClipRegion(p);
@@ -142,15 +154,51 @@ void panel(G& g,R r,float radius=49,float ripple=4)
             dab(g,lilac,end-94,b-56,186,67,-.51f,.97f);
         }
     }
+    // Short, broken strokes wrap the raised edges and collect in the corners.
+    for(float a=0;a<w-80;a+=196.f)
+    {
+        float phase=std::sin(a*.051f+x);
+        float px=x+61+a,wide=158+35*phase;
+        dab(g,cream,px,y+13,wide,42+phase*12,.08f*phase,.89f);
+        dab(g,phase>0?lilac:honey,px+30,b-13,wide*.91f,31+phase*8,-.13f,.61f);
+        dab(g,cream,px+46,b-16,wide,38+.4f*phase,-.15f,.76f);
+    }
+    for(float a=0;a<h-72;a+=130.f)
+    {
+        dab(g,cream,x+15,y+a+70,170,48,-1.23f,.86f);
+        dab(g,lilac,end-9,b-a-81,135,40,-1.32f,.54f);
+        dab(g,cream,end-18,b-a-60,148,42,-1.24f,.72f);
+    }
+    if(!header)
+    {
+        dab(g,lilac,x+52,y+40,186,67,-.63f,.71f);
+        dab(g,honey,x+39,y+63,134,28,-.85f,.80f);
+        dab(g,lilac,end-40,b-64,139,92,-.98f,.77f);
+        dab(g,honey,end-30,b-29,112,26,-.81f,.86f);
+        dab(g,cream,x+101,b-17,199,66,.21f,.54f);
+        if(w>1000)
+        {
+            for(float pos:{.23f,.46f,.70f,.94f})
+            {
+                float px=x+pos*w;
+                dab(g,lilac,px,y+32,135,45,-.58f,.78f);
+                dab(g,honey,px+41,y+43,114,27,-.67f,.82f);
+                dab(g,cream,px+24,y+80,110,67,-.95f,.89f);
+                dab(g,lilac,px+13,b-36,141,50,-.94f,.74f);
+            }
+        }
+    }
     line(g,p,28,C(0x10573f73)); line(g,p,16,C(0x29534475));
-    line(g,p,10,C(0xffe6c6ba)); line(g,p,7,C(0xfffff8dd));
+    line(g,p,11,C(0xffe4c4bf)); line(g,p,7,C(0xfffff8dd));
     line(g,p,4,C(0xffbfa7d2));
     juce::Path q=p;
     q.applyTransform(juce::AffineTransform::translation(0,4.f));
     line(g,q,3,white.withAlpha(.86f));
     q=p;
     q.applyTransform(juce::AffineTransform::scale(1.f-20/w,1.f-20/h,r.getCentreX(),r.getCentreY()));
-    line(g,q,1.9f,C(0x97fffef7));
+    line(g,q,1.9f,C(0xc9fffef7));
+    q.applyTransform(juce::AffineTransform::translation(0,2.f));
+    line(g,q,1.4f,C(0x5099749d));
 }
 
 void capsule(G& g,R r,bool selected=false,bool hover=false,bool down=false,bool special=false)
@@ -158,40 +206,52 @@ void capsule(G& g,R r,bool selected=false,bool hover=false,bool down=false,bool 
     if (down) r=r.reduced(1.3f).translated(0,1.7f);
     const float rad=r.getHeight()*.49f;
     const bool on=selected||special;
-    for (int i=6;i>=1;--i)
+    for(int i=8;i>=1;--i)
     {
-        g.setColour((on?violet:ink).withAlpha(down?.028f:.062f));
-        g.fillRoundedRectangle(r.expanded((float)i*.78f).translated(0,down?1.f:3.f),rad+i);
+        const float q=i*.125f;
+        g.setColour((on?C(0xff500083):ink).withAlpha((down?.034f:.101f)*(1.12f-q*.85f)));
+        g.fillRoundedRectangle(r.expanded(q*(special?7:4)).translated(0,down?1.f:2.1f+q*(special?7:4)),rad+q*4);
     }
-    gradient(g,r,C(0xfffffbf4),C(0xffd5bdd0),C(0xffa28a99));
+    gradient(g,r,C(0xfffff5e1),C(0xffdabae0),C(0xff926575));
     g.fillRoundedRectangle(r,rad);
-    r=r.reduced(2);
-    if (on) gradient(g,r,C(0xffb954fa),C(0xff50058e),C(0xff8a0ce9));
-    else gradient(g,r,C(0xfffffdf7),C(0xfff7ece7),C(0xffe0c3ca));
-    g.fillRoundedRectangle(r,rad-2);
+    r=r.reduced(special?4.f:2.f);
+    if(on) gradient(g,r,C(0xffcd6aff),C(0xff470081),C(0xff9f0cf0));
+    else gradient(g,r,C(0xfffffdf7),C(0xfffbefe9),C(0xffd5adb6));
+    g.fillRoundedRectangle(r,r.getHeight()*.49f);
     const float cx=r.getCentreX(),cy=r.getCentreY(),w=r.getWidth(),h=r.getHeight();
-    if(h>30)
     {
         G::ScopedSaveState save(g);
-        juce::Path face; face.addRoundedRectangle(r,rad-2); g.reduceClipRegion(face);
-        dab(g,on?iris:lilac,cx-w*.19f,cy,w*.67f,h*1.16f,-.49f,on?.35f:.32f);
-        dab(g,on?iris:honey,cx+w*.27f,cy-h*.19f,w*.59f,h*.71f,-.57f,on?.39f:.24f);
-        if(special)
+        juce::Path face; face.addRoundedRectangle(r,h*.49f); g.reduceClipRegion(face);
+        if(on)
         {
-            dab(g,lilac,cx-w*.32f,cy-h*.35f,w*.6f,h*.43f,-.29f,.59f);
-            dab(g,iris,cx+w*.27f,cy+h*.21f,w*.66f,h*1.13f,-.3f,.59f);
-            dab(g,honey,cx,cy+h*.41f,w*.5f,h*.18f,.035f,.94f);
-            halo(g,{cx-w*.45f,cy+h*.16f,w*.90f,h*.48f},C(0xbaff7cd7));
+            inlay(g,materials().jewel,r,special?1.f:.74f);
+            halo(g,{cx-w*.48f,cy-h*.44f,w*.40f,h*.24f},C(0xcaffddfb));
+            halo(g,{cx+w*.16f,cy-h*.42f,w*.27f,h*.15f},C(0xddffedfe));
+            if(special)
+            {
+                dab(g,lilac,cx-w*.35f,cy-h*.27f,w*.28f,h*.29f,-.57f,.62f);
+                dab(g,iris,cx+w*.31f,cy+h*.21f,w*.49f,h*.41f,-.32f,.42f);
+                halo(g,{cx-w*.23f,cy+h*.33f,w*.46f,h*.20f},C(0xfff9c399));
+                halo(g,{cx-w*.09f,cy+h*.40f,w*.18f,h*.05f},white);
+            }
         }
-        canvasGrain(g,.33f);
+        else if(h>26)
+        {
+            dab(g,lilac,cx-w*.19f,cy,w*.67f,h*1.16f,-.49f,.31f);
+            dab(g,honey,cx+w*.27f,cy-h*.19f,w*.59f,h*.71f,-.57f,.32f);
+            dab(g,cream,cx,cy,w*.99f,h*1.35f,-.28f,.61f);
+            canvasGrain(g,.33f);
+        }
     }
-    g.setColour((on?C(0xffffc7fc):C(0xffffe7bc)).withAlpha(.82f));
-    g.drawRoundedRectangle(r.reduced(1),rad-3,1.8f);
-    g.setColour((on?C(0xff450067):C(0xff8b658a)).withAlpha(.29f));
-    g.drawRoundedRectangle(r.reduced(3.2f),rad-5,2.2f);
-    halo(g,{cx-w*.45f,r.getY()+1,w*.86f,h*.28f},white.withAlpha(.82f));
+    g.setColour((on?C(0xffffc7fc):C(0xffffe7bc)).withAlpha(.91f));
+    g.drawRoundedRectangle(r.reduced(1),h*.49f-1,1.9f);
+    g.setColour((on?C(0xff450067):C(0xff8b658a)).withAlpha(.36f));
+    g.drawRoundedRectangle(r.reduced(3.2f),h*.49f-3,2.2f);
+    g.setColour(white.withAlpha(on?.31f:.82f));
+    g.drawRoundedRectangle(r.reduced(5),h*.49f-5,1.4f);
+    halo(g,{cx-w*.45f,r.getY()+1,w*.86f,h*.23f},white.withAlpha(on?.36f:.83f));
     halo(g,{cx-w*.30f,r.getBottom()-h*.19f,w*.63f,h*.21f},
-         white.withAlpha(on?.29f:.83f));
+         white.withAlpha(on?.16f:.83f));
     if (hover||down)
     {
         g.setColour(down?C(0x245600ae):C(0x2dffffff)); g.fillRoundedRectangle(r,rad);
@@ -202,7 +262,7 @@ void title(G& g,const juce::String& s,float x,float y)
 {
     halo(g,{x-13,y-8,34,50},violet.withAlpha(.28f));
     g.setColour(violet);g.fillRoundedRectangle(x,y+4,7,26,3.5f);
-    text(g,s,{x+18,y,380,34},27,ink,J::centredLeft);
+    text(g,s,{x+18,y,380,34},29,ink,J::centredLeft);
 }
 void logo(G& g)
 {
@@ -273,7 +333,7 @@ void PearlLook::drawButtonText(G& g,juce::TextButton& b,bool,bool down)
     if (id=="switch") return;
     const bool osc=id=="osc", hero=id=="hero";
     const bool on=(!osc && b.getToggleState()) || id=="generate" || hero;
-    auto size=hero?45.f:osc?22.f:std::clamp(b.getHeight()*.41f,14.f,24.f);
+    auto size=hero?47.f:osc?24.f:std::clamp(b.getHeight()*.45f,16.f,26.f);
     auto bounds=b.getLocalBounds().reduced(9,3).translated(0,down?2:0);
     if(osc) bounds.removeFromLeft(22);
     const auto label=(on?white:ink).withMultipliedAlpha(!b.isEnabled()?.45f:osc&&!b.getToggleState()?.58f:1.f);
@@ -323,7 +383,7 @@ void PearlLook::drawLinearSlider(G& g,int x,int y,int width,int height,float pos
     gradient(g,thumb,white,C(0xffffefd8),C(0xffbd8dc9)); g.fillEllipse(thumb);
     g.setColour(s.isMouseOverOrDragging()?violet:C(0xffab7db3)); g.drawEllipse(thumb,1.6f);
 }
-juce::Font PearlLook::getComboBoxFont(juce::ComboBox& b) {return font(std::min(21.f,b.getHeight()*.41f));}
+juce::Font PearlLook::getComboBoxFont(juce::ComboBox& b) {return font(std::min(23.f,b.getHeight()*.45f));}
 void PearlLook::positionComboBoxText(juce::ComboBox& b,juce::Label& l)
 {
     int left=b.getComponentID()=="wave"?58:18;
@@ -366,11 +426,11 @@ void PearlLook::drawRotarySlider(G& g,int,int,int,int,float pos,float start,floa
     R disc(x-radius,y-radius,d,d);
     const bool hover=s.isMouseOverOrDragging(), down=s.isMouseButtonDown();
     const bool locked=(bool)s.getProperties()["locked"];
-    text(g,s.getName()+(locked?" *":""),{0,0,w,top},big?28.f:21.f,locked?plum:ink);
-    for(int i=6;i>=1;--i)
+    text(g,s.getName()+(locked?" *":""),{0,0,w,top},big?30.f:23.f,locked?plum:ink);
+    for(int i=10;i>=1;--i)
     {
-        g.setColour(C(0x16412c55));
-        g.fillEllipse(disc.expanded(i*d*.012f).translated(0,d*.045f));
+        g.setColour(ink.withAlpha(.109f-.0095f*i));
+        g.fillEllipse(disc.expanded(i*d*.011f).translated(d*.012f,d*(.04f+i*.0017f)));
     }
     gradient(g,disc,C(0xfffffbf4),C(0xffddbccf),C(0xff947892));
     g.fillEllipse(disc);
@@ -383,41 +443,41 @@ void PearlLook::drawRotarySlider(G& g,int,int,int,int,float pos,float start,floa
         line(g,p,thickness,colour);
     };
     float stroke=big?9.f:4.f;
+    arc(end,stroke*1.82f,C(0x4794689f));
     arc(end,stroke+2,C(0xfffff9e3));
     arc(end,stroke,C(0xffc8acca));
     arc(end,stroke*.56f,C(0xffeaddeb));
     if(pos>.001f)
     {
         arc(a,stroke*2.6f,violet.withAlpha(hover?.22f:.11f));
-        arc(a,stroke*1.35f,C(0xff58008b)); arc(a,stroke,C(0xff9300df));
-        arc(a,stroke*.39f,C(0xffec94ff));
+        arc(a,stroke*1.35f,C(0xff58008b)); arc(a,stroke,C(0xffb000f4));
+        arc(a,stroke*.39f,C(0xffffcbff));
     }
-    auto face=disc.reduced(.094f*d+(down?1.5f:0.f));
+    auto face=disc.reduced(.084f*d+(down?1.5f:0.f));
     g.setColour(C(0x88623863));g.fillEllipse(face.translated(0,.036f*d));
     gradient(g,face,white,C(0xfffff3d9),C(0xffb18a99),.58f);g.fillEllipse(face);
-    auto inner=face.reduced(.036f*d);
-    gradient(g,inner,C(0xfffffdfa),C(0xfff9eee2),C(0xffe6cdd3),.45f);g.fillEllipse(inner);
+    auto inner=face.reduced(.016f*d);
     {
         G::ScopedSaveState save(g);
         juce::Path circle;circle.addEllipse(inner);g.reduceClipRegion(circle);
-        dab(g,honey,x-.09f*d,y-.15f*d,d,.23f*d,-.59f,.51f);
-        dab(g,lilac,x+.14f*d,y+.2f*d,.77f*d,.38f*d,-.61f,.41f);
-        dab(g,cream,x,y,d*1.05f,d*.68f,-.65f,.91f);
-        dab(g,cream,x-.1f*d,y-.18f*d,d*.82f,d*.27f,-.55f,.79f);
-        canvasGrain(g,.33f);
+        inlay(g,materials().cap,inner,1.f);
+        halo(g,{x-.38f*d,y-.36f*d,.51f*d,.27f*d},white.withAlpha(.47f));
     }
-    g.setColour(C(0xb9fffbeb));g.drawEllipse(face.reduced(1),big?2.9f:1.55f);
-    g.setColour(C(0x5ca78393));g.drawEllipse(inner,1.3f);
-    halo(g,{x-.32f*d,y-.36f*d,.42f*d,.21f*d},white.withAlpha(.86f));
+    g.setColour(C(0xd0fffeef));g.drawEllipse(face.reduced(1),big?2.7f:1.55f);
+    g.setColour(C(0x85a78393));g.drawEllipse(inner,1.2f);
+    g.setColour(C(0x98fffce7));g.drawEllipse(inner.reduced(.033f*d),1.3f);
     juce::Path pointer;
     pointer.startNewSubPath(x+std::sin(a)*radius*.22f,y-std::cos(a)*radius*.22f);
     pointer.lineTo(x+std::sin(a)*radius*.70f,y-std::cos(a)*radius*.70f);
-    line(g,pointer,big?10.f:4.7f,C(0x33500078));
-    line(g,pointer,big?5.8f:2.9f,violet);
+    auto shadow=pointer;
+    shadow.applyTransform(juce::AffineTransform::translation(1,2.4f));
+    line(g,shadow,big?10.f:4.7f,C(0x49500078));
+    line(g,pointer,big?6.6f:3.3f,C(0xff7006c3));
+    line(g,pointer,big?2.f:1.f,C(0xa6c142ff));
     const float bw=std::min(w-7,big?146.f:111.f);
     R read(x-bw*.5f,h-bottom+2,bw,bottom-7);
     capsule(g,read,false,hover,false);
-    g.setFont(font(big?25.f:18.f));
+    g.setFont(font(big?27.f:21.f));
     g.setColour(hover?plum:ink);
     g.drawFittedText(s.getTextFromValue(s.getValue()),read.reduced(5,1).toNearestInt(),J::centred,1);
 }

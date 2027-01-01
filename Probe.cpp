@@ -11,28 +11,127 @@ int runPearlChecks()
     LOLAudioProcessor source;
     int failures=0, total=0;
     {
+        source.parameters.state.setProperty("uiScale",1.94,nullptr);
         LOLAudioProcessorEditor editor(source);
-        // Logical UI size stays constant. Render at each physical pixel density.
-        editor.setSize(1254,706);
-        for (int page=0; page<5; ++page)
+        auto check=[&](bool ok,juce::String what)
         {
-            editor.showPage(page);
-            editor.timerCallback();
-            for (int percent : {100,125,150,200})
+            if(!ok) {++failures;std::cout<<"UI failure "<<what<<std::endl;}
+        };
+        check(editor.getWidth()==1152 && editor.getHeight()==648 && !editor.isResizable(),"fixed size");
+        check(!source.parameters.state.hasProperty("uiScale"),"old scale removed");
+        int hits=0;
+        auto hit=[&](juce::Component& item)
+        {
+            const auto r=item.getBounds();
+            auto* owner=editor.canvas.getComponentAt(r.getCentre());
+            check(item.isVisible() && editor.canvas.getLocalBounds().contains(r)
+                  && (owner==&item || (owner!=nullptr && item.isParentOf(owner))),"hit target "+item.getName());
+            ++hits;
+        };
+        for(int percent : {100,125,150,200})
+        {
+            for(int page=0;page<5;++page)
             {
+                editor.tabs[(size_t)page].onClick();
+                check(editor.page==page && editor.tabs[(size_t)page].getToggleState(),"active tab");
+                for(int section=0;section<5;++section)
+                    for(auto* c:editor.pages[(size_t)section])
+                    {
+                        check(c->isVisible()==(section==page),"tab visibility");
+                        if(section==page)hit(*c);
+                    }
+                for(int n=0;n<editor.canvas.getNumChildComponents();++n)
+                {
+                    auto* child=editor.canvas.getChildComponent(n);
+                    if(child->isVisible() && (child->getY()>=640 || child->getY()<80)
+                        && (dynamic_cast<juce::Button*>(child) || dynamic_cast<juce::ComboBox*>(child)
+                            || dynamic_cast<juce::Slider*>(child))) hit(*child);
+                }
                 const float density=percent*.01f;
                 auto image=editor.createComponentSnapshot(editor.getLocalBounds(),true,density);
-                if (std::abs(image.getWidth()-editor.getWidth()*density)>1.f
-                    || std::abs(image.getHeight()-editor.getHeight()*density)>1.f) ++failures;
-                const auto name="page-"+juce::String(page)+"-"+juce::String(percent)+".png";
-                auto file=juce::File::getCurrentWorkingDirectory().getChildFile(name);
-                juce::FileOutputStream stream(file);
-                if (!stream.openedOk() || !juce::PNGImageFormat().writeImageToStream(image,stream)) ++failures;
-                std::cout<<"CANVAS "<<name<<" pixels="<<image.getWidth()<<"x"<<image.getHeight()
-                         <<" texture="<<editor.surfaceScale<<std::endl;
+                check(image.getWidth()==1152*percent/100 && image.getHeight()==648*percent/100,"DPI");
+                if(percent==100)
+                {
+                    juce::FileOutputStream stream(juce::File::getCurrentWorkingDirectory().getChildFile("tab-"+juce::String(page)+".jpg"));
+                    juce::JPEGImageFormat jpeg;
+                    jpeg.setQuality(.89f);
+                    check(stream.openedOk() && jpeg.writeImageToStream(image,stream),"UI preview");
+                }
+            }
+            int builds=editor.layerBuilds;
+            for(int page=4;page>=0;--page)
+            {
+                editor.tabs[(size_t)page].onClick();
+                auto image=editor.createComponentSnapshot(editor.getLocalBounds(),true,percent*.01f);
+                check(image.isValid() && builds==editor.layerBuilds,"cache reuse");
             }
         }
+        // Exercise the same component bindings as the visible editor. No file
+        // chooser, deletion, or writing to the user's preset directory.
+        for(auto& knob:editor.knobs)
+        {
+            auto* p=source.parameters.getParameter(knob->id);
+            float old=p->getValue(),goal=old>.5f?.17f:.83f;
+            knob->dial.setValue(p->convertFrom0to1(goal),juce::sendNotificationSync);
+            check(std::abs(p->getValue()-old)>.05f,knob->id);
+            knob->dial.setValue(p->convertFrom0to1(old),juce::sendNotificationSync);
+        }
+        auto choice=[&](juce::ComboBox& box,const char* id)
+        {
+            int before=box.getSelectedId();
+            int select=before==1?2:1;
+            box.setSelectedId(select,juce::sendNotificationSync);
+            check((int)editor.raw(id)==select-1,juce::String(id));
+            box.setSelectedId(before,juce::sendNotificationSync);
+        };
+        choice(editor.shapes[0],"SHAPE_A");choice(editor.shapes[1],"SHAPE_B");choice(editor.shapes[2],"SHAPE_C");
+        choice(editor.arp,"ARP_MODE");choice(editor.speed,"ARP_RATE");choice(editor.octaves,"ARP_OCT");
+        choice(editor.target,"LFO2_TARGET");choice(editor.distortion,"DIST_TYPE");choice(editor.slope,"SLOPE");
+        for(int i=0;i<3;++i)
+        {
+            auto level=i==0?"OSC_A_LEVEL":i==1?"OSC_B_LEVEL":"OSC_C";
+            const float before=editor.raw(level);
+            editor.enables[(size_t)i].onClick();
+            check((before>0)!=(editor.raw(level)>0),"OSC switch");
+            editor.enables[(size_t)i].onClick();
+        }
+        editor.bright.onClick(); check(editor.raw("SHAPE_A")==4,"Bright");editor.bright.onClick();
+        editor.randomFilter.onClick();
+        for(int i=0;i<5;++i)
+        {
+            editor.filters[(size_t)i].onClick();
+            check(editor.raw("FILTER_TYPE")==i,"Filter mode");
+        }
+        editor.sync.setToggleState(true,juce::sendNotificationSync);
+        check(editor.raw("SYNC")>0,"Tempo Sync");
+        editor.sync.setToggleState(false,juce::sendNotificationSync);
+        editor.showPage(4);
+        editor.category.setSelectedId(2,juce::sendNotificationSync);
+        check(editor.getNumRows()==8,"Digital Plucks");
+        editor.category.setSelectedId(1,juce::sendNotificationSync);
+        editor.search.setText("Soft Pluck",false);editor.rebuild();
+        check(editor.getNumRows()==1,"preset search");
+        editor.search.setText({},false);editor.rebuild();
+        editor.family.setSelectedId(1,juce::sendNotificationSync);
+        editor.chaos.setValue(74,juce::sendNotificationSync);
+        check((int)source.parameters.state.getProperty("pearlFamily")==1 && (int)source.parameters.state.getProperty("pearlChaos")==74,"generator controls");
+        editor.family.setSelectedId(3,juce::sendNotificationSync);
+        editor.chaos.setValue(50,juce::sendNotificationSync);
+        check(editor.save.onClick && editor.edit.onClick && editor.remove.onClick,"dialog actions");
         editor.showPage(0);
+        auto& ribbon=editor.timbreGraph;
+        juce::Image scratch(juce::Image::RGB,476,271,true,juce::SoftwareImageType{});
+        auto start=juce::Time::getMillisecondCounterHiRes();
+        for(int frame=0;frame<120;++frame)
+        {
+            ribbon.animate(.07f+.05f*std::sin(.15f*frame),1.f/60.f);
+            juce::Graphics g(scratch);
+            g.addTransform(juce::AffineTransform::scale(1152.f/1672.f));
+            ribbon.paint(g);
+        }
+        const auto cost=(juce::Time::getMillisecondCounterHiRes()-start)/120;
+        std::cout<<"UI fixed=1152x648 hits="<<hits<<" knobs="<<editor.knobs.size()<<" cached="<<editor.layerBuilds
+                 <<" ribbon_ms="<<cost<<" errors="<<failures<<std::endl;
         auto select=[&](int id){
             editor.presetBox.setSelectedId(id,juce::dontSendNotification);
             editor.selectPreset();
@@ -42,7 +141,7 @@ int runPearlChecks()
         select(2);
         auto base=snapshot(source,2,.5f,false);
         auto trigger=[&](bool mutate){
-            editor.startVariation(mutate);
+            if(mutate) editor.mutate.onClick(); else editor.generate.onClick();
             if(!editor.active){ ++failures;return; }
             for (int i=0;i<5000 && !editor.active->ready.load();++i) juce::Thread::sleep(2);
             if(editor.active->ready.load()) editor.finishVariation();
@@ -53,7 +152,7 @@ int runPearlChecks()
         if (distance(generated.source,base.source)<.05f) ++failures;
         trigger(true);
         if (distance(snapshot(source,2,.5f,false).source,generated.source)<.001f) ++failures;
-        source.undoMutate();
+        editor.undo.onClick();
         if (distance(snapshot(source,2,.5f,false).source,generated.source)>.0001f) ++failures;
         juce::MemoryBlock state;
         source.getStateInformation(state);
