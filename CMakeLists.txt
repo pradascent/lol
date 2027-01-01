@@ -27,6 +27,17 @@ juce_add_plugin(LOL
     COPY_PLUGIN_AFTER_BUILD FALSE
 )
 
+juce_add_binary_data(LOLCanvas
+    NAMESPACE CanvasData
+    HEADER_NAME LOLCanvasData.h
+    SOURCES
+        Assets/Canvas/linen.png
+        Assets/Canvas/panel.png
+        Assets/Canvas/pearl-knob.png
+        Assets/Canvas/amethyst-button.png
+        Assets/Canvas/ivory-button.png
+)
+
 juce_generate_juce_header(LOL)
 
 target_sources(LOL
@@ -46,6 +57,7 @@ target_compile_definitions(LOL PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
 
 target_link_libraries(LOL
     PRIVATE
+        LOLCanvas
         juce::juce_audio_utils
         juce::juce_dsp
     PUBLIC

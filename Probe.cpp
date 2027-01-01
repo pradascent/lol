@@ -52,6 +52,31 @@ int runPearlChecks()
                 check(image.getWidth()==1152*percent/100 && image.getHeight()==648*percent/100,"DPI");
                 if(percent==100)
                 {
+                    // Compare the five live tab faces at the same 1152x648 scale.
+                    // Reference RGB means are sampled on the two blank strips
+                    // above and below the labels in the original v3 PNGs.
+                    for(int i=0;i<5;++i)
+                    {
+                        const auto face=editor.tabs[(size_t)i].getBounds().reduced(5);
+                        const std::array<int,3> reference=i==page ? std::array<int,3>{155,58,184}
+                                                                  : std::array<int,3>{239,209,201};
+                        std::array<int,3> sum{};
+                        int count=0;
+                        for(float v:{.21f,.24f,.27f,.73f,.76f,.79f})
+                            for(int j=0;j<12;++j)
+                            {
+                                const float u=.28f+.04f*j;
+                                const int x=juce::roundToInt((face.getX()+face.getWidth()*u)*1152.f/1672.f);
+                                const int y=juce::roundToInt((face.getY()+face.getHeight()*v)*648.f/941.f);
+                                const auto colour=image.getPixelAt(x,y);
+                                sum[0]+=colour.getRed();sum[1]+=colour.getGreen();sum[2]+=colour.getBlue();
+                                ++count;
+                            }
+                        // Permit font rasterisation and resampling differences.
+                        for(size_t channel=0;channel<sum.size();++channel)
+                            check(std::abs(sum[channel]/count-reference[channel])<45,
+                                  "Canvas tab material "+editor.tabs[(size_t)i].getButtonText());
+                    }
                     juce::FileOutputStream stream(juce::File::getCurrentWorkingDirectory().getChildFile("tab-"+juce::String(page)+".jpg"));
                     juce::JPEGImageFormat jpeg;
                     jpeg.setQuality(.89f);

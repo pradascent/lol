@@ -1,5 +1,6 @@
 // Canvas Edition. JUCE draws all text, dials and controls in logical coordinates.
 #include "Enamel.h"
+#include "LOLCanvasData.h"
 namespace
 {
 using G=juce::Graphics;
@@ -37,49 +38,103 @@ void line(G& g,const juce::Path& p,float w,C c)
     g.strokePath(p,juce::PathStrokeType(w,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
 }
 
-// Pigment swatches, relief materials and a seamless weave shared between
-// instances. No rasterised lettering, control faces or whole-screen images.
+// The five blank materials are part of the plug-in, independent of the host's
+// working directory. Decode once, in software so source pixels stay CPU-local.
+using Image=juce::Image;
+Image readMaterial(const char* filename)
+{
+    for(int i=0;i<CanvasData::namedResourceListSize;++i)
+    {
+        if(std::strcmp(CanvasData::originalFilenames[i],filename)!=0)continue;
+        int bytes=0;
+        const auto* data=CanvasData::getNamedResource(CanvasData::namedResourceList[i],bytes);
+        const auto image=juce::ImageFileFormat::loadFrom(data,(size_t)bytes);
+        jassert(image.isValid());
+        return juce::SoftwareImageType{}.convert(image).convertedToFormat(Image::ARGB);
+    }
+    jassertfalse;
+    return {};
+}
+Image crop(const Image& image,Crop c)
+{
+    return image.getClippedImage({c.x,c.y,c.w,c.h});
+}
+Image mirroredLinen()
+{
+    const auto linen=readMaterial("linen.png");
+    const int w=linen.getWidth(),h=linen.getHeight();
+    if(w==0 || h==0)return {};
+    Image result(Image::RGB,w*2,h*2,true,juce::SoftwareImageType{});
+    G g(result);
+    for(int y=0;y<2;++y)
+        for(int x=0;x<2;++x)
+            g.drawImageTransformed(linen,juce::AffineTransform::scale(x?-1.f:1.f,y?-1.f:1.f)
+                  .translated((float)(2*x*w),(float)(2*y*h)));
+    return result;
+}
 struct Materials
 {
-    juce::Image weave,cap,jewel;
+    const Image weave=mirroredLinen(), relief=readMaterial("panel.png");
+    const Image cap=crop(readMaterial("pearl-knob.png"),nacre);
+    const Image jewel=crop(readMaterial("amethyst-button.png"),crystal);
+    const Image porcelain=crop(readMaterial("ivory-button.png"),ivory);
     RibbonPaint ribbon;
-    std::array<juce::Image,4> paint;
-    Materials()
-    {
-        auto make=[](int w,int h,auto generate)
-        {
-            juce::Image result(juce::Image::ARGB,w,h,true,juce::SoftwareImageType{});
-            juce::Image::BitmapData pixels(result,juce::Image::BitmapData::writeOnly);
-            generate([&](int x,int y,canvasPaint::Pixel p){
-                pixels.setPixelColour(x,y,C::fromRGBA((juce::uint8)p.r,(juce::uint8)p.g,(juce::uint8)p.b,(juce::uint8)p.a));
-            });
-            return result;
-        };
-        cap=make(600,600,[](auto write){enamel(false,600,600,write);});
-        jewel=make(1080,360,[](auto write){enamel(true,1080,360,write);});
-        weave=make(tile,tile,[](auto write){linen(write);});
-        for(int i=0;i<4;++i)
-            paint[(size_t)i]=make(sw,sh,[i](auto write){impasto((Pigment)i,write);});
-    }
 };
 const Materials& materials() { static const Materials m; return m; }
+
 void canvasGrain(G& g,float opacity)
 {
     G::ScopedSaveState state(g);
-    g.addTransform(juce::AffineTransform::scale(1.f/3));
+    // Keep threads at a constant logical pitch, anchored across all page strips.
+    g.addTransform(juce::AffineTransform::scale(.68f));
     g.setTiledImageFill(materials().weave,0,0,opacity);
     g.fillAll();
 }
-void dab(G& g,Pigment id,float cx,float cy,float width,float height,float angle,float opacity)
+
+Image sliced(const Image& source,SliceAxis xs,SliceAxis ys)
 {
-    G::ScopedSaveState save(g);
-    g.setOpacity(opacity);
-    g.setImageResamplingQuality(G::highResamplingQuality);
-    g.drawImageTransformed(materials().paint[(size_t)id],
-        juce::AffineTransform::translation(-sw*.5f,-sh*.5f).scaled(width/sw,height/sh).rotated(angle).translated(cx,cy));
+    if(source.getWidth()<2 || source.getHeight()<2)return {};
+    Image image(Image::ARGB,xs.target,ys.target,false,juce::SoftwareImageType{});
+    Image::BitmapData src(source,Image::BitmapData::readOnly);
+    Image::BitmapData dst(image,Image::BitmapData::writeOnly);
+    const Surface material{src.data,source.getWidth(),source.getHeight(),src.lineStride};
+    material.render(dst.data,dst.lineStride,xs,ys);
+    return image;
 }
+
+float density(G& g)
+{
+    return std::clamp((float)g.getInternalContext().getPhysicalPixelScaleFactor(),1.f,3.f);
+}
+
+// Only the unlabelled face is cached. Bounded by entry count and by the
+// number of pixels per face, even when the editor moves between monitors.
+Image buttonFace(int w,int h,bool active)
+{
+    struct Entry { Image image; bool on=false; };
+    static std::array<Entry,48> faces;
+    static size_t cursor=0;
+    static juce::CriticalSection lock;
+    const juce::ScopedLock guard(lock);
+    for(const auto& item:faces)
+        if(item.on==active && item.image.getWidth()==w && item.image.getHeight()==h)
+            return item.image;
+    const auto& original=active?materials().jewel:materials().porcelain;
+    if(!original.isValid())return {};
+    // Downsample before stretching the middle. Keep a little extra resolution
+    // for the sharp diagonal strokes on the two rounded ends.
+    const int dh=std::min(original.getHeight(),2*h);
+    const int dw=juce::roundToInt((float)original.getWidth()*dh/original.getHeight());
+    const auto source=original.rescaled(dw,dh,G::highResamplingQuality);
+    const auto face=sliced(source,{dw,w,dh*.52f,h*.52f,true},{dh,h,0,0,false});
+    faces[cursor]={face,active};
+    cursor=(cursor+1)%faces.size();
+    return face;
+}
+
 void inlay(G& g,const juce::Image& image,R face,float opacity)
 {
+    if(!image.isValid())return;
     G::ScopedSaveState save(g);
     g.setImageResamplingQuality(G::highResamplingQuality);
     g.setOpacity(opacity);
@@ -112,105 +167,18 @@ void panel(G& g,R r,float radius=49,float ripple=4)
     g.fillPath(p);
     G::ScopedSaveState save(g);
     g.reduceClipRegion(p);
-    halo(g,{x-w*.1f,y-h*.28f,w*.7f,h*.8f},C(0x49dac6f5));
-    halo(g,{end-w*.83f,b-h*.53f,w,h*.75f},C(0x4efff6da));
-    const bool header=h<100, big=h>430;
-    if(header)
-    {
-        dab(g,lilac,x+52,y+13,164,68,-.58f,.8f);
-        dab(g,honey,x+27,y+37,111,25,-.68f,.78f);
-        dab(g,lilac,x+352,y+32,312,111,-.34f,.93f);
-        dab(g,honey,x+466,y+26,152,34,-.53f,1);
-        dab(g,lilac,end-175,b-5,370,111,.15f,.69f);
-    }
-    else
-    {
-        const float drift=std::sin(.021f*w+.032f*y);
-        const float k=(big?1.f:.78f)+.095f*drift;
-        dab(g,lilac,x+31,y+60+9*drift,157*k,74*k,-.88f+.14f*drift,.85f);
-        dab(g,honey,x+66,y+12,110,24,-.26f,.69f);
-        dab(g,lilac,end-72,y+14,179+35*drift,56,.21f-.19f*drift,.80f);
-        dab(g,honey,end-30,y+39,125,32,.68f,.88f);
-        dab(g,lilac,x+62,b-32,172*k,80*k,.53f+.29f*drift,.94f);
-        dab(g,honey,x+36,b-52,109,24,.82f,.86f);
-        dab(g,lilac,end-54,b-28,163*k,58*k,-.56f,.92f);
-        dab(g,cream,end-110,b-13,151,35,-.3f,.85f);
-        dab(g,honey,end-25,b-67,104,26,-.96f,.9f);
-        if(w>665)
-        {
-            dab(g,lilac,x+236,y+20,212,59,-.34f,.85f);
-            dab(g,honey,x+w*.6f,y+14,122,23,-.33f,.92f);
-            dab(g,lilac,end-178,b-19,203,53,-.42f,.83f);
-            dab(g,honey,end-246,b-21,143,23,-.41f,.84f);
-        }
-        if(w>1000)
-        {
-            dab(g,lilac,x+w*.59f,y+16,195,70,-.47f,.83f);
-            dab(g,lilac,x+w*.28f,b-22,176,77,-.51f,.82f);
-            dab(g,honey,x+w*.22f,b-26,137,29,-.51f,.82f);
-            dab(g,lilac,x+w*.75f,b-16,172,46,-.34f,.73f);
-        }
-        if(big && w>665)
-        {
-            dab(g,lilac,x+54,b-92,92,28,-.48f,.65f);
-            dab(g,lilac,x+164,y+46,180,79,-.67f,.90f);
-            dab(g,honey,end-47,b-123,115,23,-.39f,.84f);
-            dab(g,lilac,end-94,b-56,186,67,-.51f,.97f);
-        }
-    }
-    // Short, broken strokes wrap the raised edges and collect in the corners.
-    for(float a=0;a<w-80;a+=196.f)
-    {
-        float phase=std::sin(a*.051f+x+.023f*y);
-        float px=x+61+a,wide=158+35*phase;
-        dab(g,cream,px,y+13,wide,42+phase*12,.08f*phase,.89f);
-        dab(g,phase>0?lilac:honey,px+30,b-13,wide*.91f,31+phase*8,-.13f,.61f);
-        dab(g,cream,px+46,b-16,wide,38+.4f*phase,-.15f,.76f);
-    }
-    for(float a=0;a<h-72;a+=130.f)
-    {
-        const float turn=.13f*std::sin((a+b)*.073f);
-        dab(g,cream,x+15,y+a+70,170,48,-1.23f+turn,.86f);
-        dab(g,lilac,end-9,b-a-81,135,40,-1.32f+turn,.54f);
-        dab(g,cream,end-18,b-a-60,148,42,-1.24f,.72f);
-    }
-    if(!header)
-    {
-        dab(g,lilac,x+52,y+40,186,67,-.63f,.71f);
-        dab(g,honey,x+39,y+63,134,28,-.85f,.80f);
-        dab(g,lilac,end-40,b-64,139,92,-.98f,.77f);
-        dab(g,honey,end-30,b-29,112,26,-.81f,.86f);
-        dab(g,cream,x+101,b-17,199,66,.21f,.54f);
-        if(w>1000)
-        {
-            for(float pos:{.23f,.46f,.70f,.94f})
-            {
-                float px=x+pos*w;
-                dab(g,lilac,px,y+32,135,45,-.58f,.78f);
-                dab(g,honey,px+41,y+43,114,27,-.67f,.82f);
-                dab(g,cream,px+24,y+80,110,67,-.95f,.89f);
-                dab(g,lilac,px+13,b-36,141,50,-.94f,.74f);
-            }
-        }
-    }
-    // The lip is lit from the top left. The two sides of the raised
-    // paint catch different colours, leaving the underlying ridges visible.
-    line(g,p,26,C(0x0fb55c75));
-    line(g,p,17,C(0x20ffc897));
-    line(g,p,10,C(0x65fff2da));
-    auto lip=p;
-    lip.applyTransform(juce::AffineTransform::translation(-1.6f,-2.4f));
-    line(g,lip,7,C(0x2bb76571));
-    line(g,lip,2.4f,C(0x70ffcf93));
-    lip=p;
-    lip.applyTransform(juce::AffineTransform::translation(1.7f,3.4f));
-    line(g,lip,6,C(0x61fffdec));
-    line(g,lip,2.3f,C(0xecfffefd));
-    line(g,p,2.8f,C(0x84f2bbac));
-    lip=p;
-    lip.applyTransform(juce::AffineTransform::scale(1.f-16/w,1.f-16/h,r.getCentreX(),r.getCentreY()));
-    line(g,lip,3.3f,C(0x50ffebd2));
-    line(g,lip,1.5f,C(0xbdfffdf8));
+    const int variant=((int)x+(int)y+(int)w)%6;
+    const auto patch=crop(materials().relief,panelCrop(variant));
+    const auto scale=density(g);
+    const auto width=(int)std::ceil(w*scale),height=(int)std::ceil(h*scale);
+    const float corner=radius*scale;
+    const auto relief=sliced(patch,{patch.getWidth(),width,139,1.43f*corner,true},
+                                   {patch.getHeight(),height,113,1.16f*corner});
+    // A little bleed lets the paint follow the slightly irregular outline.
+    inlay(g,relief,r.expanded(ripple*.44f),.97f);
+    halo(g,{x+.06f*w,y+.1f*h,.88f*w,.8f*h},C(0x56fff9f5));
+    line(g,p,5.f,C(0x50ffdca2));
+    line(g,p,2.f,C(0x8cfff8ec));
 }
 
 void capsule(G& g,R r,bool selected=false,bool hover=false,bool down=false,bool special=false)
@@ -224,54 +192,28 @@ void capsule(G& g,R r,bool selected=false,bool hover=false,bool down=false,bool 
         g.setColour((on?C(0xff500083):C(0xff804860)).withAlpha((down?.033f:.088f)*(1.12f-q*.85f)));
         g.fillRoundedRectangle(r.expanded(q*(special?7:4)).translated(0,down?1.f:2.1f+q*(special?7:4)),rad+q*4);
     }
-    if(special) gradient(g,r,C(0xfffff8db),C(0xffc28ab5),C(0xff704373));
-    else gradient(g,r,C(0xfffff9e9),C(0xffe6c6d6),C(0xffb3786d));
-    g.fillRoundedRectangle(r,rad);
-    r=r.reduced(special?4.f:2.f);
-    if(on) gradient(g,r,C(0xffcd6aff),C(0xff470081),C(0xff9f0cf0));
-    else gradient(g,r,C(0xfffffdf7),C(0xfffbefe9),C(0xffd5adb6));
-    g.fillRoundedRectangle(r,r.getHeight()*.49f);
-    const float cx=r.getCentreX(),cy=r.getCentreY(),w=r.getWidth(),h=r.getHeight();
-    {
-        G::ScopedSaveState save(g);
-        juce::Path face; face.addRoundedRectangle(r,h*.49f); g.reduceClipRegion(face);
-        if(on)
-        {
-            inlay(g,materials().jewel,r,special?1.f:.74f);
-            halo(g,{cx-w*.48f,cy-h*.44f,w*.40f,h*.24f},C(0xcaffddfb));
-            halo(g,{cx+w*.16f,cy-h*.42f,w*.27f,h*.15f},C(0xddffedfe));
-            if(special)
-            {
-                dab(g,lilac,cx-w*.35f,cy-h*.27f,w*.23f,h*.23f,-.47f,.24f);
-                dab(g,iris,cx+w*.31f,cy+h*.21f,w*.42f,h*.34f,-.32f,.21f);
-                halo(g,{cx-w*.23f,cy+h*.33f,w*.46f,h*.20f},C(0x9dffb963));
-                halo(g,{cx-w*.09f,cy+h*.40f,w*.18f,h*.05f},white);
-            }
-        }
-        else if(h>26)
-        {
-            dab(g,lilac,cx-w*.19f,cy,w*.67f,h*1.16f,-.49f,.31f);
-            dab(g,honey,cx+w*.27f,cy-h*.19f,w*.59f,h*.71f,-.57f,.32f);
-            dab(g,cream,cx,cy,w*.99f,h*1.35f,-.28f,.61f);
-            canvasGrain(g,.33f);
-        }
-    }
+    const auto scale=density(g);
+    const auto face=buttonFace((int)std::ceil(r.getWidth()*scale),
+                               (int)std::ceil(r.getHeight()*scale),on);
     if (special)
     {
-        g.setColour(C(0xa6ffdb9c));
-        g.drawRoundedRectangle(r.expanded(1.6f),h*.49f+1.6f,1.8f);
-        halo(g,{cx-w*.45f,cy-h*.46f,w*.24f,h*.16f},C(0xffffeabb));
-        halo(g,{cx-w*.38f,cy-h*.41f,w*.31f,h*.048f},white);
+        g.setColour(C(0xffedbe97));
+        g.drawRoundedRectangle(r.expanded(.6f),rad+.6f,2.4f);
     }
-    g.setColour((on?C(0xffffc7fc):C(0xffffe7bc)).withAlpha(.86f));
-    g.drawRoundedRectangle(r.reduced(1),h*.49f-1,1.9f);
-    g.setColour((on?C(0xff450067):C(0xffae6a72)).withAlpha(.27f));
-    g.drawRoundedRectangle(r.reduced(3.2f),h*.49f-3,2.2f);
-    g.setColour(white.withAlpha(on?.31f:.82f));
-    g.drawRoundedRectangle(r.reduced(5),h*.49f-5,1.4f);
-    halo(g,{cx-w*.45f,r.getY()+1,w*.86f,h*.23f},white.withAlpha(on?.36f:.83f));
-    halo(g,{cx-w*.30f,r.getBottom()-h*.19f,w*.63f,h*.21f},
-         white.withAlpha(on?.16f:.83f));
+    {
+        G::ScopedSaveState clipped(g);
+        juce::Path outline;
+        outline.addRoundedRectangle(r,std::min(rad,r.getWidth()*.49f));
+        g.reduceClipRegion(outline);
+        g.setColour(on?C(0xff630595):C(0xfff7e2d2));
+        g.fillRect(r);
+        inlay(g,face,r,1.f);
+        // Keep lettering clear over the bright centre of a short ivory pill.
+        if(!on)
+            halo(g,r.withSizeKeepingCentre(r.getWidth()*.94f,r.getHeight()*.85f),C(0x93fff9f3));
+        else if(!special)
+            halo(g,r,C(0x483e006f));
+    }
     if (hover||down)
     {
         g.setColour(down?C(0x245600ae):C(0x2dffffff)); g.fillRoundedRectangle(r,rad);
@@ -473,21 +415,14 @@ void PearlLook::drawRotarySlider(G& g,int,int,int,int,float pos,float start,floa
         arc(a,stroke*1.33f,C(0xff5d009e)); arc(a,stroke,C(0xff9901ee));
         arc(a,stroke*.39f,C(0xffffcbff));
     }
-    auto face=disc.reduced(.084f*d+(down?1.5f:0.f));
-    g.setColour(C(0x93683260));g.fillEllipse(face.translated(0,.036f*d));
-    gradient(g,face,white,C(0xfffff3d9),C(0xffae6867),.58f);g.fillEllipse(face);
-    auto inner=face.reduced(.016f*d);
+    auto face=disc.reduced(.078f*d+(down?1.5f:0.f));
+    g.setColour(C(0x73683260));g.fillEllipse(face.translated(0,.033f*d));
     {
         G::ScopedSaveState save(g);
-        juce::Path circle;circle.addEllipse(inner);g.reduceClipRegion(circle);
-        inlay(g,materials().cap,inner,1.f);
-        halo(g,{x-.38f*d,y-.36f*d,.51f*d,.27f*d},white.withAlpha(.33f));
-        halo(g,{x-.20f*d,y+.27f*d,.45f*d,.14f*d},C(0x8affcf8b));
-        halo(g,{x+.15f*d,y-.11f*d,.27f*d,.37f*d},C(0x4ab38aff));
+        juce::Path circle;circle.addEllipse(face);g.reduceClipRegion(circle);
+        g.setColour(C(0xffffefdc));g.fillEllipse(face);
+        inlay(g,materials().cap,face,1.f);
     }
-    g.setColour(C(0xd0fffeef));g.drawEllipse(face.reduced(1),big?2.7f:1.55f);
-    g.setColour(C(0x61b67572));g.drawEllipse(inner,1.2f);
-    g.setColour(C(0x9afff5d8));g.drawEllipse(inner.reduced(.033f*d),1.3f);
     juce::Path pointer;
     pointer.startNewSubPath(x+std::sin(a)*radius*.22f,y-std::cos(a)*radius*.22f);
     pointer.lineTo(x+std::sin(a)*radius*.70f,y-std::cos(a)*radius*.70f);

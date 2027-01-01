@@ -448,7 +448,7 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
         auto* wave=new LOLWaveEditor(audioProcessor);
         wave->setLookAndFeel(&look);
         wave->drawPaper=[](G& g,R r){
-            g.fillAll(pale); panel(g,r,25,2);canvasGrain(g,.77f);
+            g.fillAll(pale); canvasGrain(g,.48f);panel(g,r,25,2);canvasGrain(g,.19f);
         };
         juce::Component::SafePointer<LOLAudioProcessorEditor> safe(this);
         wave->applied=[safe]{
@@ -633,6 +633,7 @@ void LOLAudioProcessorEditor::drawBase(G& g,int section)
 {
     gradient(g,{0,0,1672,941},C(0xfff8eeeb),C(0xfff5e8ec),C(0xfff1e0e0));
     g.fillRect(0,0,1672,941);
+    canvasGrain(g,.48f);
     if(section==5)
     {
         panel(g,{5,3,1662,79},38,3);
@@ -688,7 +689,7 @@ void LOLAudioProcessorEditor::drawBase(G& g,int section)
         panel(g,{10,96,444,528});panel(g,{467,96,580,528});panel(g,{1060,96,602,528});
         capsule(g,{44,166,376,65});
     }
-    canvasGrain(g,.77f);
+    canvasGrain(g,.19f);
 }
 void LOLAudioProcessorEditor::drawLabels(G& g)
 {

@@ -11,6 +11,7 @@ on:
       - codex/lol-canvas-hd
       - codex/canvas-hd-1152
       - codex/canvas-hd-impasto
+      - codex/canvas-hd-materials
 
 jobs:
   build:
