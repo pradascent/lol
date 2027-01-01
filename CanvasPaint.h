@@ -58,11 +58,11 @@ void impasto(Pigment pigment,Write write)
     Noise noise { 424875u + (unsigned) pigment * 6451u };
     struct Cell { float h=0, value=0, opacity=0; };
     std::vector<Cell> field(sw*sh);
-    for(int stroke=0;stroke<74;++stroke)
+    for(int stroke=0;stroke<48;++stroke)
     {
         const float cx=.10f+.8f*noise.next(), t=noise.next()-.5f;
         const float bend=(noise.next()-.5f)*.18f;
-        const float len=.06f+.19f*noise.next(), radius=.023f+.097f*noise.next();
+        const float len=.06f+.19f*noise.next(), radius=.040f+.127f*noise.next();
         const float pressure=.48f+.51f*noise.next(), tint=noise.next();
         const float phase=noise.next()*6.28f, slope=noise.next()*.23f-.115f;
         for(int x=std::max(1,(int)((cx-len)*sw));x<std::min(sw-1,(int)((cx+len)*sw));++x)
@@ -83,7 +83,7 @@ void impasto(Pigment pigment,Write write)
                 if (mask<=0) continue;
                 float ridge=.11f*std::sin(14*d+phase+f)+.042f*std::sin(35*d-f*2)
                               +.028f*std::sin(61*d+phase)+.028f*noise.next();
-                float amount=pressure*mask*(.81f-.25f*d*d+ridge);
+                float amount=pressure*mask*(.72f-.19f*d*d+ridge+.27f*sat(1-std::abs(d+.66f)*4.3f));
                 auto& cell=field[(size_t)(y*sw+x)];
                 cell.h=cell.h*(1-.58f*mask)+amount;
                 cell.value+=mask*(tint-cell.value);
@@ -91,14 +91,36 @@ void impasto(Pigment pigment,Write write)
             }
         }
     }
+    // Sample both coarse ridges and individual bristles. Light enters from
+    // above left, with short occlusion shadows on the canvas behind a ridge.
+    auto z=[&](int x,int y) {
+        return field[(size_t)(std::clamp(y,0,sh-1)*sw+std::clamp(x,0,sw-1))].h;
+    };
     for(int y=1;y<sh-1;++y)
         for(int x=1;x<sw-1;++x)
         {
-            auto* p=&field[(size_t)(y*sw+x)];
-            float light=std::clamp(115.f*(p[sw].h-p[-sw].h)+62.f*(p[1].h-p[-1].h),-56.f,78.f);
-            const float white=sat(.06f+.59f*p->value+.12f*p->h);
-            auto channel=[&](int c){return std::clamp((int)(c+(255-c)*white+light),0,255);};
-            write(x,y,Pixel{channel(dye.r),channel(dye.g),channel(dye.b),(int)(255*p->opacity)});
+            const auto& p=field[(size_t)(y*sw+x)];
+            const float behind=z(x-4,y-8), lip=z(x-2,y-3);
+            const float shadow=sat(std::max(.68f*behind,lip)-p.h);
+            const float occlusion=shadow*sat(std::min(y,sh-y)*.12f);
+            if(p.opacity==0 && occlusion<.01f) continue;
+            const float alpha=sat(.83f*p.opacity+.39f*p.h);
+            const float total=alpha+(1-alpha)*.42f*occlusion;
+            if(total<.001f)continue;
+            const float dy=z(x,y+3)-z(x,y-3);
+            const float dx=z(x+4,y)-z(x-4,y);
+            const float slope=dy+.42f*dx;
+            const float fine=z(x,y+1)-z(x,y-1);
+            const float broad=z(x+3,y+10)-behind;
+            const float shine=sat(1.68f*slope+.35f*fine);
+            const float light=std::clamp(72*slope+37*fine+35*broad-32*occlusion,-84.f,72.f);
+            const float tint=sat(.07f+.57f*p.value+.15f*p.h);
+            const float white=shine*shine*81;
+            auto channel=[&](int c,float specular,float substrate){
+                const float painted=std::clamp(c+(255-c)*tint+light+white*specular,0.f,255.f);
+                return std::clamp((int)(substrate+(painted-substrate)*(alpha/total)),0,255);
+            };
+            write(x,y,Pixel{channel(dye.r,1.f,112),channel(dye.g,.94f,63),channel(dye.b,.73f,111),(int)(255*total)});
         }
 }
 }

@@ -10,6 +10,7 @@ on:
       - codex/pearl-violet-mutate-2
       - codex/lol-canvas-hd
       - codex/canvas-hd-1152
+      - codex/canvas-hd-impasto
 
 jobs:
   build:

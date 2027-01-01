@@ -59,6 +59,7 @@ private:
     std::array<float,points+1> shapeNow {},shapeGoal {};
     float energy=0, motion=0, gainNow=0, gainGoal=0;
     bool initialShape=true, morphing=false;
+    juce::Image film;
     void drawRibbon(juce::Graphics&,juce::Rectangle<float>);
     int dragged=-1;
     std::vector<juce::RangedAudioParameter*> gestures;

@@ -205,7 +205,7 @@ void LOLGraph::drawRibbon(G& g,R area)
         g.fillRoundedRectangle(x,mid-1,w,2,1);
         return;
     }
-    struct Strand { float x,y,width,shear; };
+    struct Strand { float y,width,shear; };
     std::array<Strand,points+1> profile {};
     for(int i=0;i<=points;++i)
     {
@@ -214,62 +214,35 @@ void LOLGraph::drawRibbon(G& g,R area)
         const float dy=-wave*(64+10*energy)+gainNow*flow*4;
         const float thick=(46*gainNow+std::abs(wave)*16+gainNow*(4*energy+2*flow));
         const float taper=.56f+.44f*std::min(1.f,12*std::min(u,1-u));
-        profile[(size_t)i]={x+w*u,mid+dy,thick*taper,.16f*wave+.07f*std::sin(15*u)};
+        profile[(size_t)i]={mid+dy,thick*taper,.16f*wave+.07f*std::sin(15*u)};
     }
-    juce::Path ribbon;
-    ribbon.preallocateSpace((points+1)*6+16);
-    auto stroke=[&](float a,float b,C paint,int seed)
+    // Smooth only the sub-pixel steps of the sampled contour. The oscillator
+    // display, audio follower and morph timing all drive the original profile.
+    auto previous=profile.front();
+    for(int i=1;i<points;++i)
     {
-        // Bristle marks stay attached to the path, with no frame-wise random noise.
-        auto edge=[&](int i,float t)
-        {
-            const auto& q=profile[(size_t)i];
-            const float ridges=seed ? .028f*std::sin(.22f*i+seed*3.1f)+.011f*std::sin(.62f*i+seed) : 0.f;
-            return P(q.x,q.y+q.width*(t+q.shear*t*t+ridges));
-        };
-        ribbon.clear();ribbon.startNewSubPath(edge(0,a));
-        for(int i=1;i<=points;++i)ribbon.lineTo(edge(i,a));
-        for(int i=points;i>=0;--i)ribbon.lineTo(edge(i,b));
-        ribbon.closeSubPath();g.setColour(paint);g.fillPath(ribbon);
-    };
-    stroke(-1.04f,1.18f,C(0x12583190),0);
-    stroke(-1.02f,1.13f,C(0x245d2693),0);
-    stroke(-1.f,1.f,C(0x70d298fc),0);
-    stroke(-.92f,.92f,C(0x76bd7cff),0);
-    stroke(-.82f,.83f,C(0x87b458fd),0);
-    stroke(-.63f,.68f,C(0x8caa4af3),0);
-    stroke(-.47f,.46f,C(0x879634eb),0);
-    stroke(-.29f,.30f,C(0xa98213d9),0);
-    stroke(-.12f,.14f,C(0xc15a00a6),0);
-    for(int j=-13;j<=13;++j)
-    {
-        const float t=j/13.f;
-        const float breadth=(j%3==0?.029f:.014f);
-        const auto pigment=j%4==0 ? C(0xff6008c8) : C(0xffffeeff);
-        stroke(t-breadth,t+breadth,pigment.withAlpha(.13f+.34f*std::abs(t)),j+14);
+        auto& current=profile[(size_t)i];
+        const auto next=profile[(size_t)i+1];
+        const auto centre=current;
+        current.y=(previous.y+centre.y*2+next.y)*.25f;
+        current.width=(previous.width+centre.width*2+next.width)*.25f;
+        previous=centre;
     }
-    // Warm highlights sweep from one side of the purple body to the other.
-    for(int i=0;i<5;++i)
+
+    // Reuse a single DPI-sized surface. Pigment and lighting live in the
+    // shared material, and only the visible ribbon follows the audio.
+    const float scale=std::clamp((float)g.getInternalContext().getPhysicalPixelScaleFactor(),1.f,2.f);
+    const int pixelsWide=(int)std::ceil(w*scale);
+    const int pixelsHigh=(int)std::ceil(area.getHeight()*scale);
+    if(film.getWidth()!=pixelsWide || film.getHeight()!=pixelsHigh)
+        film=juce::Image(juce::Image::ARGB,pixelsWide,pixelsHigh,false,juce::SoftwareImageType{});
     {
-        float u=(.27f+i)/5.f;
-        const int centre=(int)(u*points)+6;
-        juce::Path highlight;
-        for(int side:{-1,1})
-            for(int j=-17;j<=17;++j)
-            {
-                const int idx=std::clamp(centre+j*side,0,points);
-                const auto& q=profile[(size_t)idx];
-                const float f=j/17.f;
-                const float a=(i%2?1.f:-1.f)*(.61f+.17f*side*f)+.17f*side*(1-f*f);
-                P v(q.x,q.y+q.width*a);
-                if(side==-1 && j==-17) highlight.startNewSubPath(v);else highlight.lineTo(v);
-            }
-        highlight.closeSubPath();
-        auto region=highlight.getBounds();
-        g.setGradientFill(juce::ColourGradient(C(0xffffd8a4),region.getCentreX(),region.getCentreY(),
-                          C(0x00fff7e2),region.getRight(),region.getCentreY(),true));
-        g.fillPath(highlight);
+        juce::Image::BitmapData dest(film,juce::Image::BitmapData::writeOnly);
+        std::memset(dest.data,0,(size_t)dest.lineStride*pixelsHigh);
+        materials().ribbon.warp(profile,pixelsWide,pixelsHigh,pixelsHigh/area.getHeight(),
+                                area.getY(),dest.data,dest.lineStride);
     }
+    inlay(g,film,area,1.f);
 }
 
 void LOLGraph::paint(G& g)
@@ -658,7 +631,7 @@ void LOLAudioProcessorEditor::showPage(int n)
 }
 void LOLAudioProcessorEditor::drawBase(G& g,int section)
 {
-    gradient(g,{0,0,1672,941},C(0xfff1e4e6),C(0xffeadbea),C(0xffe6d3db));
+    gradient(g,{0,0,1672,941},C(0xfff8eeeb),C(0xfff5e8ec),C(0xfff1e0e0));
     g.fillRect(0,0,1672,941);
     if(section==5)
     {

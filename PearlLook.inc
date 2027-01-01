@@ -8,11 +8,11 @@ using C=juce::Colour;
 using P=juce::Point<float>;
 using J=juce::Justification;
 using namespace canvasPaint;
-const C ink(0xff21154a), violet(0xff8406d6), plum(0xff583270), white(0xffffffff), pale(0xfffbf3ef);
+const C ink(0xff170c3d), violet(0xff8406d6), plum(0xff492260), white(0xffffffff), pale(0xfffbf3ef);
 juce::Font font(float size,bool bold=true)
 {
-    auto face=juce::Font(juce::FontOptions("Segoe UI",size*1.12f,bold ? juce::Font::bold : juce::Font::plain));
-    face.setHorizontalScale(.87f);
+    auto face=juce::Font(juce::FontOptions("Segoe UI",size*1.16f,bold ? juce::Font::bold : juce::Font::plain));
+    face.setHorizontalScale(.91f);
     return face;
 }
 void text(G& g,const juce::String& s,R r,float h,C colour=ink,int align=J::centred)
@@ -42,6 +42,7 @@ void line(G& g,const juce::Path& p,float w,C c)
 struct Materials
 {
     juce::Image weave,cap,jewel;
+    RibbonPaint ribbon;
     std::array<juce::Image,4> paint;
     Materials()
     {
@@ -99,13 +100,15 @@ void panel(G& g,R r,float radius=49,float ripple=4)
     p.cubicTo(x+ripple,y+h*.6f,x-ripple,y+h*.38f,x,y+radius);
     p.quadraticTo(x,y,x+radius,y);
     p.closeSubPath();
-    for(int i=14;i>=1;--i)
+    // Soft reflected rose light in the gaps. Keep the contact shadow local
+    // so adjacent panels do not build a dark outline where their tails meet.
+    auto shadow=p;
+    shadow.applyTransform(juce::AffineTransform::translation(.8f,3.8f));
+    for(int i=9;i>=1;--i)
     {
-        auto shadow=p;
-        shadow.applyTransform(juce::AffineTransform::translation(1.f,4.6f));
-        line(g,shadow,1.8f*i,C(0x0c5d3c65));
+        line(g,shadow,1.74f*i,C(0x09935268));
     }
-    gradient(g,r,C(0xfff8eeeb),C(0xfffbf4ef),C(0xfff6ebee),.49f);
+    gradient(g,r,C(0xfffaf0ed),C(0xfffcf6f1),C(0xfff7ecec),.49f);
     g.fillPath(p);
     G::ScopedSaveState save(g);
     g.reduceClipRegion(p);
@@ -122,12 +125,13 @@ void panel(G& g,R r,float radius=49,float ripple=4)
     }
     else
     {
-        const float k=big?1.f:.78f;
-        dab(g,lilac,x+31,y+60,157*k,74*k,-.88f,.78f);
+        const float drift=std::sin(.021f*w+.032f*y);
+        const float k=(big?1.f:.78f)+.095f*drift;
+        dab(g,lilac,x+31,y+60+9*drift,157*k,74*k,-.88f+.14f*drift,.85f);
         dab(g,honey,x+66,y+12,110,24,-.26f,.69f);
-        dab(g,lilac,end-72,y+14,179,56,.21f,.82f);
+        dab(g,lilac,end-72,y+14,179+35*drift,56,.21f-.19f*drift,.80f);
         dab(g,honey,end-30,y+39,125,32,.68f,.88f);
-        dab(g,lilac,x+62,b-32,172*k,80*k,.53f,.94f);
+        dab(g,lilac,x+62,b-32,172*k,80*k,.53f+.29f*drift,.94f);
         dab(g,honey,x+36,b-52,109,24,.82f,.86f);
         dab(g,lilac,end-54,b-28,163*k,58*k,-.56f,.92f);
         dab(g,cream,end-110,b-13,151,35,-.3f,.85f);
@@ -157,7 +161,7 @@ void panel(G& g,R r,float radius=49,float ripple=4)
     // Short, broken strokes wrap the raised edges and collect in the corners.
     for(float a=0;a<w-80;a+=196.f)
     {
-        float phase=std::sin(a*.051f+x);
+        float phase=std::sin(a*.051f+x+.023f*y);
         float px=x+61+a,wide=158+35*phase;
         dab(g,cream,px,y+13,wide,42+phase*12,.08f*phase,.89f);
         dab(g,phase>0?lilac:honey,px+30,b-13,wide*.91f,31+phase*8,-.13f,.61f);
@@ -165,8 +169,9 @@ void panel(G& g,R r,float radius=49,float ripple=4)
     }
     for(float a=0;a<h-72;a+=130.f)
     {
-        dab(g,cream,x+15,y+a+70,170,48,-1.23f,.86f);
-        dab(g,lilac,end-9,b-a-81,135,40,-1.32f,.54f);
+        const float turn=.13f*std::sin((a+b)*.073f);
+        dab(g,cream,x+15,y+a+70,170,48,-1.23f+turn,.86f);
+        dab(g,lilac,end-9,b-a-81,135,40,-1.32f+turn,.54f);
         dab(g,cream,end-18,b-a-60,148,42,-1.24f,.72f);
     }
     if(!header)
@@ -188,17 +193,24 @@ void panel(G& g,R r,float radius=49,float ripple=4)
             }
         }
     }
-    line(g,p,28,C(0x10573f73)); line(g,p,16,C(0x29534475));
-    line(g,p,11,C(0xffe4c4bf)); line(g,p,7,C(0xfffff8dd));
-    line(g,p,4,C(0xffbfa7d2));
-    juce::Path q=p;
-    q.applyTransform(juce::AffineTransform::translation(0,4.f));
-    line(g,q,3,white.withAlpha(.86f));
-    q=p;
-    q.applyTransform(juce::AffineTransform::scale(1.f-20/w,1.f-20/h,r.getCentreX(),r.getCentreY()));
-    line(g,q,1.9f,C(0xc9fffef7));
-    q.applyTransform(juce::AffineTransform::translation(0,2.f));
-    line(g,q,1.4f,C(0x5099749d));
+    // The lip is lit from the top left. The two sides of the raised
+    // paint catch different colours, leaving the underlying ridges visible.
+    line(g,p,26,C(0x0fb55c75));
+    line(g,p,17,C(0x20ffc897));
+    line(g,p,10,C(0x65fff2da));
+    auto lip=p;
+    lip.applyTransform(juce::AffineTransform::translation(-1.6f,-2.4f));
+    line(g,lip,7,C(0x2bb76571));
+    line(g,lip,2.4f,C(0x70ffcf93));
+    lip=p;
+    lip.applyTransform(juce::AffineTransform::translation(1.7f,3.4f));
+    line(g,lip,6,C(0x61fffdec));
+    line(g,lip,2.3f,C(0xecfffefd));
+    line(g,p,2.8f,C(0x84f2bbac));
+    lip=p;
+    lip.applyTransform(juce::AffineTransform::scale(1.f-16/w,1.f-16/h,r.getCentreX(),r.getCentreY()));
+    line(g,lip,3.3f,C(0x50ffebd2));
+    line(g,lip,1.5f,C(0xbdfffdf8));
 }
 
 void capsule(G& g,R r,bool selected=false,bool hover=false,bool down=false,bool special=false)
@@ -209,10 +221,11 @@ void capsule(G& g,R r,bool selected=false,bool hover=false,bool down=false,bool 
     for(int i=8;i>=1;--i)
     {
         const float q=i*.125f;
-        g.setColour((on?C(0xff500083):ink).withAlpha((down?.034f:.101f)*(1.12f-q*.85f)));
+        g.setColour((on?C(0xff500083):C(0xff804860)).withAlpha((down?.033f:.088f)*(1.12f-q*.85f)));
         g.fillRoundedRectangle(r.expanded(q*(special?7:4)).translated(0,down?1.f:2.1f+q*(special?7:4)),rad+q*4);
     }
-    gradient(g,r,C(0xfffff5e1),C(0xffdabae0),C(0xff926575));
+    if(special) gradient(g,r,C(0xfffff8db),C(0xffc28ab5),C(0xff704373));
+    else gradient(g,r,C(0xfffff9e9),C(0xffe6c6d6),C(0xffb3786d));
     g.fillRoundedRectangle(r,rad);
     r=r.reduced(special?4.f:2.f);
     if(on) gradient(g,r,C(0xffcd6aff),C(0xff470081),C(0xff9f0cf0));
@@ -229,9 +242,9 @@ void capsule(G& g,R r,bool selected=false,bool hover=false,bool down=false,bool 
             halo(g,{cx+w*.16f,cy-h*.42f,w*.27f,h*.15f},C(0xddffedfe));
             if(special)
             {
-                dab(g,lilac,cx-w*.35f,cy-h*.27f,w*.28f,h*.29f,-.57f,.62f);
-                dab(g,iris,cx+w*.31f,cy+h*.21f,w*.49f,h*.41f,-.32f,.42f);
-                halo(g,{cx-w*.23f,cy+h*.33f,w*.46f,h*.20f},C(0xfff9c399));
+                dab(g,lilac,cx-w*.35f,cy-h*.27f,w*.23f,h*.23f,-.47f,.24f);
+                dab(g,iris,cx+w*.31f,cy+h*.21f,w*.42f,h*.34f,-.32f,.21f);
+                halo(g,{cx-w*.23f,cy+h*.33f,w*.46f,h*.20f},C(0x9dffb963));
                 halo(g,{cx-w*.09f,cy+h*.40f,w*.18f,h*.05f},white);
             }
         }
@@ -243,9 +256,16 @@ void capsule(G& g,R r,bool selected=false,bool hover=false,bool down=false,bool 
             canvasGrain(g,.33f);
         }
     }
-    g.setColour((on?C(0xffffc7fc):C(0xffffe7bc)).withAlpha(.91f));
+    if (special)
+    {
+        g.setColour(C(0xa6ffdb9c));
+        g.drawRoundedRectangle(r.expanded(1.6f),h*.49f+1.6f,1.8f);
+        halo(g,{cx-w*.45f,cy-h*.46f,w*.24f,h*.16f},C(0xffffeabb));
+        halo(g,{cx-w*.38f,cy-h*.41f,w*.31f,h*.048f},white);
+    }
+    g.setColour((on?C(0xffffc7fc):C(0xffffe7bc)).withAlpha(.86f));
     g.drawRoundedRectangle(r.reduced(1),h*.49f-1,1.9f);
-    g.setColour((on?C(0xff450067):C(0xff8b658a)).withAlpha(.36f));
+    g.setColour((on?C(0xff450067):C(0xffae6a72)).withAlpha(.27f));
     g.drawRoundedRectangle(r.reduced(3.2f),h*.49f-3,2.2f);
     g.setColour(white.withAlpha(on?.31f:.82f));
     g.drawRoundedRectangle(r.reduced(5),h*.49f-5,1.4f);
@@ -262,7 +282,7 @@ void title(G& g,const juce::String& s,float x,float y)
 {
     halo(g,{x-13,y-8,34,50},violet.withAlpha(.28f));
     g.setColour(violet);g.fillRoundedRectangle(x,y+4,7,26,3.5f);
-    text(g,s,{x+18,y,380,34},29,ink,J::centredLeft);
+    text(g,s,{x+18,y,380,34},31,ink,J::centredLeft);
 }
 void logo(G& g)
 {
@@ -333,10 +353,10 @@ void PearlLook::drawButtonText(G& g,juce::TextButton& b,bool,bool down)
     if (id=="switch") return;
     const bool osc=id=="osc", hero=id=="hero";
     const bool on=(!osc && b.getToggleState()) || id=="generate" || hero;
-    auto size=hero?47.f:osc?24.f:std::clamp(b.getHeight()*.45f,16.f,26.f);
+    auto size=hero?49.f:osc?25.f:std::clamp(b.getHeight()*.45f,16.f,26.f);
     auto bounds=b.getLocalBounds().reduced(9,3).translated(0,down?2:0);
     if(osc) bounds.removeFromLeft(22);
-    const auto label=(on?white:ink).withMultipliedAlpha(!b.isEnabled()?.45f:osc&&!b.getToggleState()?.58f:1.f);
+    const auto label=(on?white:ink).withMultipliedAlpha(!b.isEnabled()?.54f:osc&&!b.getToggleState()?.67f:1.f);
     if(id=="undo" || id=="save")
     {
         float x=26,y=b.getHeight()*.5f+(down?2.f:0.f);
@@ -358,7 +378,7 @@ void PearlLook::drawButtonText(G& g,juce::TextButton& b,bool,bool down)
     g.setFont(font(size));
     if(hero)
     {
-        g.setColour(C(0xbb370045));
+        g.setColour(C(0xe231004c));
         g.drawFittedText(b.getButtonText(),bounds.translated(0,3),J::centred,1);
     }
     g.setColour(label);
@@ -427,53 +447,56 @@ void PearlLook::drawRotarySlider(G& g,int,int,int,int,float pos,float start,floa
     const bool hover=s.isMouseOverOrDragging(), down=s.isMouseButtonDown();
     const bool locked=(bool)s.getProperties()["locked"];
     text(g,s.getName()+(locked?" *":""),{0,0,w,top},big?30.f:23.f,locked?plum:ink);
-    for(int i=10;i>=1;--i)
+    for(int i=9;i>=1;--i)
     {
-        g.setColour(ink.withAlpha(.109f-.0095f*i));
-        g.fillEllipse(disc.expanded(i*d*.011f).translated(d*.012f,d*(.04f+i*.0017f)));
+        g.setColour(C(0xff673659).withAlpha(.093f-.008f*i));
+        g.fillEllipse(disc.expanded(i*d*.011f).translated(d*.018f,d*(.045f+i*.0016f)));
     }
-    gradient(g,disc,C(0xfffffbf4),C(0xffddbccf),C(0xff947892));
+    gradient(g,disc,C(0xfffffdf7),C(0xffedcfd3),C(0xffac7179));
     g.fillEllipse(disc);
-    g.setColour(C(0xffac8aa8));g.drawEllipse(disc,1.5f);
-    g.setColour(C(0xfffff7df));g.drawEllipse(disc.reduced(d*.023f),d*.021f);
+    g.setColour(C(0x8affdeb7));g.drawEllipse(disc,1.6f);
+    g.setColour(C(0xfffff7e2));g.drawEllipse(disc.reduced(d*.023f),d*.021f);
     const float a=start+pos*(end-start);
     auto arc=[&](float angle,float thickness,C colour){
         juce::Path p;
         p.addCentredArc(x,y,radius*.91f,radius*.91f,0,start,angle,true);
         line(g,p,thickness,colour);
     };
-    float stroke=big?9.f:4.f;
-    arc(end,stroke*1.82f,C(0x4794689f));
+    const float stroke=big?8.2f:4.f;
+    arc(end,stroke*1.82f,C(0x47b78087));
     arc(end,stroke+2,C(0xfffff9e3));
-    arc(end,stroke,C(0xffc8acca));
-    arc(end,stroke*.56f,C(0xffeaddeb));
+    arc(end,stroke,C(0xffdbbaca));
+    arc(end,stroke*.56f,C(0xfff7e7e2));
     if(pos>.001f)
     {
         arc(a,stroke*2.6f,violet.withAlpha(hover?.22f:.11f));
-        arc(a,stroke*1.35f,C(0xff58008b)); arc(a,stroke,C(0xffb000f4));
+        arc(a,stroke*1.33f,C(0xff5d009e)); arc(a,stroke,C(0xff9901ee));
         arc(a,stroke*.39f,C(0xffffcbff));
     }
     auto face=disc.reduced(.084f*d+(down?1.5f:0.f));
-    g.setColour(C(0x88623863));g.fillEllipse(face.translated(0,.036f*d));
-    gradient(g,face,white,C(0xfffff3d9),C(0xffb18a99),.58f);g.fillEllipse(face);
+    g.setColour(C(0x93683260));g.fillEllipse(face.translated(0,.036f*d));
+    gradient(g,face,white,C(0xfffff3d9),C(0xffae6867),.58f);g.fillEllipse(face);
     auto inner=face.reduced(.016f*d);
     {
         G::ScopedSaveState save(g);
         juce::Path circle;circle.addEllipse(inner);g.reduceClipRegion(circle);
         inlay(g,materials().cap,inner,1.f);
-        halo(g,{x-.38f*d,y-.36f*d,.51f*d,.27f*d},white.withAlpha(.47f));
+        halo(g,{x-.38f*d,y-.36f*d,.51f*d,.27f*d},white.withAlpha(.33f));
+        halo(g,{x-.20f*d,y+.27f*d,.45f*d,.14f*d},C(0x8affcf8b));
+        halo(g,{x+.15f*d,y-.11f*d,.27f*d,.37f*d},C(0x4ab38aff));
     }
     g.setColour(C(0xd0fffeef));g.drawEllipse(face.reduced(1),big?2.7f:1.55f);
-    g.setColour(C(0x85a78393));g.drawEllipse(inner,1.2f);
-    g.setColour(C(0x98fffce7));g.drawEllipse(inner.reduced(.033f*d),1.3f);
+    g.setColour(C(0x61b67572));g.drawEllipse(inner,1.2f);
+    g.setColour(C(0x9afff5d8));g.drawEllipse(inner.reduced(.033f*d),1.3f);
     juce::Path pointer;
     pointer.startNewSubPath(x+std::sin(a)*radius*.22f,y-std::cos(a)*radius*.22f);
     pointer.lineTo(x+std::sin(a)*radius*.70f,y-std::cos(a)*radius*.70f);
     auto shadow=pointer;
     shadow.applyTransform(juce::AffineTransform::translation(1,2.4f));
-    line(g,shadow,big?10.f:4.7f,C(0x49500078));
-    line(g,pointer,big?6.6f:3.3f,C(0xff7006c3));
-    line(g,pointer,big?2.f:1.f,C(0xa6c142ff));
+    line(g,shadow,big?9.f:4.2f,C(0x48500078));
+    line(g,pointer,big?8.5f:4.7f,C(0xe6fff6ee));
+    line(g,pointer,big?6.1f:3.2f,C(0xff5c00a7));
+    line(g,pointer,big?3.5f:1.75f,C(0xff9f0bec));
     const float bw=std::min(w-7,big?146.f:111.f);
     R read(x-bw*.5f,h-bottom+2,bw,bottom-7);
     capsule(g,read,false,hover,false);
