@@ -108,7 +108,6 @@ void LOLGraph::mouseDrag(const juce::MouseEvent& event)
     }
 
     if (onEdit) onEdit();
-    if(type==Type::timbre) updateShape();
     repaint();
 }
 
@@ -119,151 +118,39 @@ void LOLGraph::mouseUp(const juce::MouseEvent&)
     gestures.clear();
     dragged = -1;
 }
-void LOLGraph::updateShape()
-{
-    auto raw=[this](const char* id){return processor.parameters.getRawParameterValue(id)->load();};
-    const float mix=raw("OSC_MIX"), movement=raw("MOVEMENT");
-    const float levels[]={(1-mix)*raw("OSC_A_LEVEL"),mix*raw("OSC_B_LEVEL"),
-                          std::max(raw("OSC_C"),raw("OSC_C_LEVEL"))};
-    float phase[3],ratio[3]; int shape[3];
-    int oscIndex=0;
-    for (auto osc:{"A","B","C"})
-    {
-        auto id=juce::String("OSC_")+osc+"_";
-        auto val=[&](juce::String key){return processor.parameters.getRawParameterValue(key)->load();};
-        shape[oscIndex]=(int)val(juce::String("SHAPE_")+osc);
-        phase[oscIndex]=val(id+"PHASE")/360;
-        ratio[oscIndex]=std::exp2(val(id+"OCT")+val(id+"SEMI")/12+val(id+"FINE")/1200);
-        ++oscIndex;
-    }
-    // Open oscillator cycle before the filter. Same waveform tables as playback.
-    const float fm=raw("FM"), deep=raw("FM_DEEP"), fmRatio=raw("FM_RATIO");
-    auto sample=[&](float t){
-        float v=0;
-        for (int j=0;j<3;++j)
-        {
-            double ph=t*ratio[j]+phase[j];
-            if(j==1)ph+=movement*t*.01;
-            if(j==0)ph+=fm*.045*std::sin(6.283185*t*ratio[1])
-                         +deep*.65*std::sin(6.283185*t*fmRatio);
-            v+=levels[j]*processor.previewWave(j,shape[j],ph);
-        }
-        return std::clamp(v/std::max(1.f,levels[0]+levels[1]+levels[2]),-1.f,1.f);
-    };
-    // Oscillator blend, low-passed for the display only.
-    // Rebuild this target on timbre edits, not on audio or animation ticks.
-    // Two samples per displayed column keep the contour on a uniform
-    // phase grid. A Hann window softens sharp edges without ringing.
-    constexpr int n=2*points, maxPad=78;
-    const int dominant=levels[0]>=levels[1] && levels[0]>=levels[2] ? 0 : levels[1]>=levels[2] ? 1 : 2;
-    const int pad=std::clamp((int)(maxPad/std::max(1.f,ratio[dominant])),6,maxPad);
-    std::array<float,n+2*maxPad+1> values {};
-    std::array<float,maxPad+1> window {};
-    for(int j=0;j<=pad;++j)window[(size_t)j]=.5f+.5f*std::cos(3.14159265f*j/pad);
-    for(int i=-pad;i<=n+pad;++i)
-    {
-        const float u=(float)i/n;
-        const float t=2.59f*u-.091f+.013f*std::sin(6.2831853f*u);
-        values[(size_t)(i+pad)]=sample(t+(shape[0]==1?.5f:0.f));
-    }
-    gainGoal=std::min(1.f,levels[0]+levels[1]+levels[2]);
-    float peak=.14f;
-    const float detail=shape[dominant]==5 ? .26f : shape[dominant]==1 ? .012f : .115f;
-    for(int i=0;i<=points;++i)
-    {
-        const int centre=2*i+pad;
-        float smooth=values[(size_t)centre],fine=0;
-        for(int j=1;j<=pad;++j)
-            smooth+=(values[(size_t)(centre-j)]+values[(size_t)(centre+j)])*window[(size_t)j];
-        for(int j=-5;j<=5;++j)fine+=values[(size_t)(centre+j)]*(6-std::abs(j));
-        const float v=(1-detail)*smooth/pad+detail*fine/36;
-        shapeGoal[(size_t)i]=v;
-        peak=std::max(peak,std::abs(v));
-    }
-    for(auto& v:shapeGoal) v*=gainGoal/peak;
-    if(initialShape)
-    {
-        shapeNow=shapeGoal;
-        gainNow=gainGoal;
-        initialShape=false;
-        repaint();
-    }
-    else morphing=shapeGoal!=shapeNow || gainNow!=gainGoal;
-}
-
 void LOLGraph::animate(float rms,float dt)
 {
-    // Time-based attack and release avoid jumping at buffer boundaries. The
-    // audio controls remain independent of this visual interpolation.
-    const float target=std::min(1.f,rms*8.f);
-    if(!morphing && target==0 && energy==0) return;
-    energy+=(target-energy)*(1-std::exp(-dt*(target>energy?18.f:5.8f)));
-    if(energy<.001f && target==0) energy=0;
-    motion=std::fmod(motion+dt*1.65f,6.2831853f);
-    if(morphing)
-    {
-        float blend=1-std::exp(-dt*21.f), err=std::abs(gainGoal-gainNow);
-        gainNow+=(gainGoal-gainNow)*blend;
-        for(size_t i=0;i<shapeNow.size();++i)
-        {
-            float delta=shapeGoal[i]-shapeNow[i];
-            shapeNow[i]+=delta*blend;
-            err=std::max(err,std::abs(delta));
-        }
-        if(err<.0009f) {shapeNow=shapeGoal;gainNow=gainGoal;morphing=false;}
-    }
-    repaint(0,37,getWidth(),getHeight()-101);
+    // Only the spread follows output RMS. Neither oscillator cancellation
+    // nor Mix can flatten the resting curve. The clock runs on the UI timer.
+    const float target=std::min(1.f,rms*9.f);
+    energy+=(target-energy)*(1-std::exp(-dt*(target>energy?14.f:3.9f)));
+    if(energy<.0005f && target==0)energy=0;
+    motion+=dt;
+    if(!isVisible())return;
+    elapsed+=dt;
+    if((frameCost>7.f || energy==0) && elapsed<.030f)return;
+    elapsed=0;
+    repaint();
 }
 
-void LOLGraph::drawRibbon(G& g,R area)
+void LOLGraph::drawRibbon(G& g)
 {
-    const float x=area.getX(),mid=area.getCentreY()-16,w=area.getWidth();
-    if(gainNow<.0005f)
+    // Panel is (388,94,711,530), the existing interactive area starts
+    // at (397,158). Keep the hit targets intact and clip the clear margins.
+    const auto& paint=materials().ribbon;
+    const auto start=juce::Time::getMillisecondCounterHiRes();
+    const float scale=std::clamp((float)g.getInternalContext().getPhysicalPixelScaleFactor(),1.f,1.5f);
+    const int w=(int)std::ceil(711*scale), h=(int)std::ceil(getHeight()*scale);
+    if(w!=film.getWidth() || h!=film.getHeight())
+        film=juce::Image(juce::Image::ARGB,w,h,false,juce::SoftwareImageType{});
     {
-        g.setColour(plum.withAlpha(.42f));
-        g.fillRoundedRectangle(x,mid-1,w,2,1);
-        return;
+        juce::Image::BitmapData dst(film,juce::Image::BitmapData::writeOnly);
+        std::memset(dst.data,0,(size_t)dst.lineStride*h);
+        const float sy=(float)h/getHeight();
+        paint.draw(dst.data,dst.lineStride,w,h,530*sy,64*sy,motion,energy);
     }
-    struct Strand { float y,width,shear; };
-    std::array<Strand,points+1> profile {};
-    for(int i=0;i<=points;++i)
-    {
-        const float u=i/(float)points, wave=shapeNow[(size_t)i];
-        const float flow=energy*std::sin(motion-9.2f*u);
-        const float dy=-wave*(58+5*std::sin(3.14159265f*u)+9*energy)+gainNow*flow*3;
-        const float thick=42*gainNow+std::abs(wave)*2+gainNow*(4*energy+2*flow);
-        const float distance=std::min(u,1-u);
-        const float edge=std::min(1.f,7*distance);
-        const float taper=.24f+.76f*edge*(1.55f-.55f*edge);
-        profile[(size_t)i]={mid+dy,thick*taper,.025f*wave+.034f*std::sin(15*u)+.038f*flow};
-    }
-    // Smooth only the sub-pixel steps of the sampled contour. The oscillator
-    // display, audio follower and morph timing all drive the original profile.
-    auto previous=profile.front();
-    for(int i=1;i<points;++i)
-    {
-        auto& current=profile[(size_t)i];
-        const auto next=profile[(size_t)i+1];
-        const auto centre=current;
-        current.y=(previous.y+centre.y*2+next.y)*.25f;
-        current.width=(previous.width+centre.width*2+next.width)*.25f;
-        previous=centre;
-    }
-
-    // Reuse a single DPI-sized surface. Pigment and lighting live in the
-    // shared material, and only the visible ribbon follows the audio.
-    const float scale=std::clamp((float)g.getInternalContext().getPhysicalPixelScaleFactor(),1.f,2.f);
-    const int pixelsWide=(int)std::ceil(w*scale);
-    const int pixelsHigh=(int)std::ceil(area.getHeight()*scale);
-    if(film.getWidth()!=pixelsWide || film.getHeight()!=pixelsHigh)
-        film=juce::Image(juce::Image::ARGB,pixelsWide,pixelsHigh,false,juce::SoftwareImageType{});
-    {
-        juce::Image::BitmapData dest(film,juce::Image::BitmapData::writeOnly);
-        std::memset(dest.data,0,(size_t)dest.lineStride*pixelsHigh);
-        materials().ribbon.warp(profile,pixelsWide,pixelsHigh,pixelsHigh/area.getHeight(),
-                                area.getY(),dest.data,dest.lineStride);
-    }
-    inlay(g,film,area,1.f);
+    inlay(g,film,{-9,0,711,(float)getHeight()},1.f);
+    frameCost+=.15f*((float)(juce::Time::getMillisecondCounterHiRes()-start)-frameCost);
 }
 
 void LOLGraph::paint(G& g)
@@ -279,7 +166,7 @@ void LOLGraph::paint(G& g)
     if (type==Type::timbre)
     {
         const float mix=raw("OSC_MIX"), movement=raw("MOVEMENT");
-        drawRibbon(g,area);
+        drawRibbon(g);
         if (isMouseOverOrDragging()) dot({x+w*mix,b-movement*h});
     }
     else
@@ -372,8 +259,21 @@ void LOLAudioProcessorEditor::choice(Box& box,const char* id,int section,Rect re
     auto* p=audioProcessor.parameters.getParameter(id);
     box.setName(p->getName(64));box.addItemList(p->getAllValueStrings(),1);
     place(box,section,rect);
+    // Observe the control before its attachment writes the parameter.
+    // On host restore the parameter already matches the incoming selection.
+    box.getProperties().set("soundChoice",id);
+    box.addListener(this);
     boxes.push_back(std::make_unique<APVTS::ComboBoxAttachment>(audioProcessor.parameters,id,box));
-    box.onChange=[this]{markCustom();};
+}
+void LOLAudioProcessorEditor::comboBoxChanged(Box* box)
+{
+    auto* p=audioProcessor.parameters.getParameter(box->getProperties()["soundChoice"].toString());
+    if(p && box->getSelectedItemIndex()!=juce::roundToInt(p->convertFrom0to1(p->getValue())))
+        markCustom();
+}
+void LOLAudioProcessorEditor::buttonClicked(juce::Button* b)
+{
+    if(b==&sync && sync.getToggleState()!=(raw("SYNC")>.5f))markCustom();
 }
 void LOLAudioProcessorEditor::knob(const char* id,const char* name,int section,int cx,int y,int w,int h)
 {
@@ -414,7 +314,11 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
     setLookAndFeel(&look);
     canvas.draw=[this](G& g){
         if(page<0) return;
-        const float scale=std::clamp(std::ceil((float)g.getInternalContext().getPhysicalPixelScaleFactor()*4.f-.001f)*.25f,1.f,3.f);
+        // Offscreen rounding must not invalidate all five DPI caches.
+        const float physical=(float)g.getInternalContext().getPhysicalPixelScaleFactor();
+        if(!capturingPage)viewportScale=std::clamp(physical,1152.f/1672.f,1.5f);
+        const float scale=capturingPage && surfaceScale>0 ? surfaceScale
+                          : std::clamp(std::ceil(physical*4.f-.001f)*.25f,1.f,3.f);
         if(scale!=surfaceScale)
         {
             paper={};
@@ -437,7 +341,6 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
             g.drawImageTransformed(image,juce::AffineTransform::scale(1.f/scale).translated(0,(float)top));
         };
         layer(5,0,88);layer(page,88,548);layer(6,636,305);
-        if(page==0 && !waveEditor)drawTimbreTrim(g);
         drawLabels(g);
     };
     addAndMakeVisible(canvas);canvas.setBounds(0,0,1672,941);
@@ -450,17 +353,19 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
     button(presetTitle,"Custom",-1,{241,15,236,55},[this]{showPage(4);});
     presetTitle.setComponentID("presetTitle");
     presetTitle.setTooltip("Open Presets");
-    refreshPresets();
     auto step=[this](int d){
-        const int count=(int)presetItems.size();
+        const int count=page==4?getNumRows():(int)presetItems.size();
         if(count==0)return;
-        int targetIndex=0;
+        auto idAt=[this](int i){return page==4?rows[(size_t)i]:presetItems[(size_t)i].id;};
+        int targetIndex=d<0?count-1:0;
         for(int i=0;i<count;++i)
-            if(presetItems[(size_t)i].id==shownPresetId){targetIndex=(i+d+count)%count;break;}
-        selectPreset(presetItems[(size_t)targetIndex].id);
+            if(idAt(i)==shownPresetId){targetIndex=(i+d+count)%count;break;}
+        selectPreset(idAt(targetIndex));
     };
     button(previous,"<",-1,{198,17,45,51},[step]{step(-1);});
     button(next,">",-1,{475,17,45,51},[step]{step(1);});
+    library=presetFolder();
+    refreshPresets();
     const char* ids[]={"SHAPE_A","SHAPE_B","SHAPE_C"};
     for (int i=0;i<3;++i)
     {
@@ -531,8 +436,8 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
     choice(target,"LFO2_TARGET",1,{778,99,235,59});
     button(sync,"Tempo Sync",1,{551,99,205,59},[]{});
     sync.setClickingTogglesState(true);
+    sync.addListener(this);
     syncLink=std::make_unique<APVTS::ButtonAttachment>(p.parameters,"SYNC",sync);
-    sync.onClick=[this]{markCustom();};
     choice(arp,"ARP_MODE",1,{1096,173,523,67});
     choice(speed,"ARP_RATE",1,{1096,251,254,64});
     choice(octaves,"ARP_OCT",1,{1362,251,257,64});
@@ -566,20 +471,22 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
     const char* powerText[]={"SUPERSAW","MORPH","DISTORTION","OTT","LEVEL MATCH"};
     for(int i=0;i<5;++i) knob(powerIds[i],powerText[i],3,190+323*i,365,254,245);
 
-    // Native preset browser with searchable rows and stable factory IDs.
+    // The browser and header navigation only enumerate local user files.
     place(search,4,{50,170,363,57});
     search.setColour(juce::TextEditor::backgroundColourId,juce::Colours::transparentBlack);
     search.setTextToShowWhenEmpty("Search sounds...",plum);search.setFont(font(22,false));
     search.setJustification(J::centredLeft);search.setIndents(18,6);
     search.onTextChange=[this]{rebuild();};
-    category.addItem("All categories",1);
-    int cat=2;for(auto& c:categories)category.addItem(c.name,cat++);
-    category.addItem("My Sounds",cat);category.setSelectedId(1,juce::dontSendNotification);
-    category.onChange=[this]{rebuild();};place(category,4,{40,246,380,64});
+    button(init,"Init",4,{40,246,186,64},[this]{initSound();});
+    init.setTooltip("Start from one dry sine oscillator (respects locks)");
+    button(rescan,"Rescan",4,{230,246,190,64},[this]{refreshPresets();rebuild();});
     button(onlyFavourites,"Favourites only",4,{40,332,380,61},[this]{rebuild();});
     onlyFavourites.setClickingTogglesState(true);
     button(surprise,"Random preset",4,{40,523,380,63},[this]{
-        if(!rows.empty()) list.selectRow(juce::Random::getSystemRandom().nextInt((int)rows.size()));
+        if(rows.empty())return;
+        int n=juce::Random::getSystemRandom().nextInt(getNumRows());
+        if(rows.size()>1 && rows[(size_t)n]==shownPresetId)n=(n+1)%getNumRows();
+        selectPreset(rows[(size_t)n]);
     });
     place(list,4,{486,164,543,432});
     list.setRowHeight(54);
@@ -600,7 +507,7 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
         }
     };
     button(favourite,"Favourite",4,{1103,516,249,67},[this]{
-        int id=shownPresetId;if(!id)return;
+        int id=shownPresetId;if(id<1000)return;
         auto fav=favourites();juce::String item(id);
         if(fav.contains(item)) fav.removeString(item);else fav.add(item);
         audioProcessor.parameters.state.setProperty("favoritePresets",fav.joinIntoString(";"),nullptr);rebuild();
@@ -641,6 +548,13 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
     setSize(1152,648);
     for(size_t i=0;i<hann.size();++i)
         hann[i]=.5f-.5f*std::cos(.01229586f*(float)i);
+    canvas.addChildComponent(slide);
+    slide.setBounds(0,88,1672,548);
+    slide.setOpaque(true);
+    slide.draw=[this](G& g){
+        const auto& image=slideFrame.isValid()?slideFrame:slideFrom;
+        if(image.isValid())inlay(g,image,slide.getLocalBounds().toFloat(),1.f);
+    };
     keepHostKeys(*this);
     canvas.addMouseListener(this,true);
     search.onReturnKey=search.onEscapeKey=[this]{search.giveAwayKeyboardFocus();};
@@ -654,6 +568,10 @@ LOLAudioProcessorEditor::~LOLAudioProcessorEditor()
     if(active)active->stop.store(true);
     worker.removeAllJobs(true,-1);
     canvas.removeMouseListener(this);
+    sync.removeListener(this);
+    for(const auto& section:pages)
+        for(auto* c:section)
+            if(auto* box=dynamic_cast<Box*>(c))box->removeListener(this);
     waveEditor.reset();
     list.setModel(nullptr);
     setLookAndFeel(nullptr);
@@ -664,9 +582,39 @@ void LOLAudioProcessorEditor::resized()
     canvas.setTransform(juce::AffineTransform::scale(1152.f/1672.f,648.f/941.f));
 }
 void LOLAudioProcessorEditor::paint(G& g){g.fillAll(pale);}
+juce::Image LOLAudioProcessorEditor::capturePage(float scale)
+{
+    const int w=juce::roundToInt(1672*scale), h=juce::roundToInt(w*548.f/1672.f);
+    juce::Image out(juce::Image::ARGB,w,h,false,juce::SoftwareImageType{});
+    G g(out);
+    g.fillAll(pale);
+    g.addTransform(juce::AffineTransform::translation(0,-88).scaled(w/1672.f,h/548.f));
+    juce::ScopedValueSetter<bool> guard(capturingPage,true);
+    canvas.paintEntireComponent(g,true);
+    return out;
+}
+
 void LOLAudioProcessorEditor::showPage(int n)
 {
+    switchPage(n,isShowing());
+}
+
+void LOLAudioProcessorEditor::switchPage(int n,bool animate)
+{
     if(n<0||n>4||n==page)return;
+    const int from=page;
+    const bool moving=slide.isVisible();
+    const bool reverse=moving && n==carousel.origin;
+    const float scale=moving ? slideFrom.getWidth()/1672.f : viewportScale;
+    const bool transition=animate && from>=0;
+    if(transition)
+    {
+        if(!moving)slideFrom=capturePage(scale);
+        else if(reverse)slideFrom=slideTo;
+        else if(slideFrame.isValid())slideFrom=slideFrame;
+    }
+    // Never capture an overlay recursively or stack callbacks on fast clicks.
+    slide.setVisible(false);
     if(waveEditor)toggleWaveEditor();
     if(search.hasKeyboardFocus(true))search.giveAwayKeyboardFocus();
     page=n;graphKey=-1;
@@ -675,10 +623,43 @@ void LOLAudioProcessorEditor::showPage(int n)
         for(auto* c:pages[(size_t)i]) c->setVisible(page==i);
         tabs[(size_t)i].setToggleState(page==i,juce::dontSendNotification);
     }
-    if(page==4)rebuild();
+    if(page==4){refreshPresets();rebuild();}
+    else updateNavigation();
     updateControls();
+    if(transition)
+    {
+        slideTo=capturePage(scale);
+        const double now=juce::Time::getMillisecondCounterHiRes()*.001;
+        carousel.begin(now,from,n,slideFrom.getWidth(),moving,reverse);
+        slideFrame={};
+        slide.toFront(false);
+        slide.setVisible(true);
+        if(reverse)stepCarousel(now);
+    }
+    else finishCarousel();
     canvas.repaint(0,88,1672,548);
 }
+
+void LOLAudioProcessorEditor::stepCarousel(double now)
+{
+    if(!slide.isVisible())return;
+    if(!carousel.advance(now)){finishCarousel();return;}
+    const int w=slideFrom.getWidth(),h=slideFrom.getHeight();
+    if(!slideFrame.isValid())
+        slideFrame=juce::Image(juce::Image::ARGB,w,h,false,juce::SoftwareImageType{});
+    juce::Image::BitmapData a(slideFrom,juce::Image::BitmapData::readOnly);
+    juce::Image::BitmapData b(slideTo,juce::Image::BitmapData::readOnly);
+    juce::Image::BitmapData dst(slideFrame,juce::Image::BitmapData::writeOnly);
+    carousel.render({a.data,w,h,a.lineStride},{b.data,w,h,b.lineStride},dst.data,dst.lineStride,now);
+    slide.repaint();
+}
+
+void LOLAudioProcessorEditor::finishCarousel()
+{
+    slide.setVisible(false);
+    slideFrom={};slideTo={};slideFrame={};
+}
+
 void LOLAudioProcessorEditor::drawBase(G& g,int section)
 {
     gradient(g,{0,0,1672,941},C(0xfff8eeeb),C(0xfff5e8ec),C(0xfff1e0e0));
@@ -698,7 +679,8 @@ void LOLAudioProcessorEditor::drawBase(G& g,int section)
     else if(section==0)
     {
         panel(g,{9,97,364,526});
-        panel(g,{388,94,711,530},56,6);
+        // The Gradient reference uses the separate unlabelled linen panel.
+        inlay(g,materials().relief,{388,94,711,530},1.f);
         panel(g,{1116,97,546,244},46);
         panel(g,{1116,354,546,270},46);
         g.setColour(plum.withAlpha(.15f));g.drawHorizontalLine(308,38,343);
@@ -728,40 +710,6 @@ void LOLAudioProcessorEditor::drawBase(G& g,int section)
     }
     canvasGrain(g,.19f);
 }
-void LOLAudioProcessorEditor::drawTimbreTrim(G& g)
-{
-    auto highlight=[&](juce::Path& wire,P left,P right)
-    {
-        {
-            G::ScopedSaveState save(g);
-            g.addTransform(juce::AffineTransform::translation(0,3.f));
-            line(g,wire,10,C(0x20a25fce));line(g,wire,6,C(0x41764698));
-        }
-        line(g,wire,6,C(0xc3b27ad8));line(g,wire,3.8f,C(0xffe6c6fc));line(g,wire,1.9f,C(0xfffff8fa));
-        for(auto point:{left,right})
-        {
-            R bead(point.x-7,point.y-7,14,14);
-            halo(g,bead.expanded(5).translated(0,3),C(0x866a2f97));
-            gradient(g,bead,white,C(0xffe3c4ff),C(0xff8a4cbb));g.fillEllipse(bead);
-            g.setColour(C(0x906b3698));g.drawEllipse(bead,1);
-        }
-    };
-    if(g.clipRegionIntersects(juce::Rectangle<int>(735,140,237,53)))
-    {
-        juce::Path wire;
-        wire.startNewSubPath(751,166);wire.cubicTo(865,200,865,133,955,167);
-        wire.startNewSubPath(751,166);wire.cubicTo(850,223,879,136,955,167);
-        highlight(wire,{751,166},{955,167});
-    }
-    if(g.clipRegionIntersects(juce::Rectangle<int>(435,489,284,79)))
-    {
-        juce::Path wire;
-        wire.startNewSubPath(444,519);wire.cubicTo(539,442,575,563,698,533);
-        wire.startNewSubPath(519,516);wire.cubicTo(580,518,596,589,698,533);
-        highlight(wire,{519,516},{698,533});
-    }
-}
-
 void LOLAudioProcessorEditor::drawLabels(G& g)
 {
     const auto clip=g.getClipBounds();
@@ -794,7 +742,14 @@ void LOLAudioProcessorEditor::drawLabels(G& g)
     }
     else
     {
-        title(g,"LIBRARY",51,118);title(g,"PRESETS",510,118);title(g,"CURRENT SOUND",1100,118);
+        title(g,"MY SOUNDS",51,118);title(g,"PRESETS",510,118);title(g,"CURRENT SOUND",1100,118);
+        if(rows.empty())
+        {
+            const bool empty=presetItems.empty();
+            text(g,empty?"No saved sounds yet":"No matching sounds",{486,310,543,44},26,ink);
+            text(g,empty?"Use Save to add your first sound.":"Check the search and favourites filter.",
+                 {486,362,543,36},20,plum);
+        }
     }
     if(clip.getBottom()<640)return;
     title(g,"MUTATE 2.0",1146,654);
@@ -822,9 +777,10 @@ void LOLAudioProcessorEditor::updateControls()
     undo.setEnabled(audioProcessor.canUndo() && !active);
     const auto& state=audioProcessor.parameters.state;
     const auto user=state.getProperty("userPreset","").toString();
-    int id=(int)state.getProperty("presetIndex",-1)+1;
-    for(int i=0;i<userPresets.size() && user.isNotEmpty();++i)
-        if(userPresets[i].getFileNameWithoutExtension()==user)id=i+1000;
+    int id=0; // Old factory IDs stay in the project only.
+    if(user.isNotEmpty())
+        for(const auto& item:presetItems)
+            if(item.name==user){id=item.id;break;}
     if(id!=shownPresetId)
     {
         showPresetName(id);
@@ -836,7 +792,7 @@ void LOLAudioProcessorEditor::updateControls()
             if(row>=0 && row<getNumRows() && rows[(size_t)row]==id)
             {
                 favourite.setToggleState(favourites().contains(juce::String(id)),juce::dontSendNotification);
-                favourite.setEnabled(id>0);remove.setEnabled(id>=1000);
+                favourite.setEnabled(id>=1000);remove.setEnabled(id>=1000);
                 preview.repaint();
             }
             else rebuild();
@@ -867,29 +823,11 @@ void LOLAudioProcessorEditor::updateControls()
         if(filter!=oldFilter) {oldFilter=filter;filterGraph.repaint();filterReadout.repaint();}
         if(env!=oldEnvelope) {oldEnvelope=env;envelopeGraph.repaint();}
     }
-    // Poll only the parameters that feed the currently visible graphs.
-    double key=0,weight=1;
-    auto fold=[&](const char* id){key+=(weight+=.617)*raw(id);};
-    if(page==0)
+    if(waveEditor)waveEditor->sync();
+    if(page==4)
     {
-        if(waveEditor)waveEditor->sync();
-        for(size_t i=0;i<viewedBanks.size();++i)
-        {
-            auto* bank=audioProcessor.customBank((int)i);
-            if(bank!=viewedBanks[i]){graphKey=-1;viewedBanks[i]=bank;}
-        }
-        for(auto id:{"SHAPE_A","SHAPE_B","SHAPE_C","OSC_MIX","OSC_C","MOVEMENT","FM","FM_DEEP","FM_RATIO",
-                     "OSC_A_LEVEL","OSC_B_LEVEL","OSC_C_LEVEL","OSC_A_OCT","OSC_B_OCT","OSC_C_OCT",
-                     "OSC_A_SEMI","OSC_B_SEMI","OSC_C_SEMI","OSC_A_FINE","OSC_B_FINE","OSC_C_FINE",
-                     "OSC_A_PHASE","OSC_B_PHASE","OSC_C_PHASE"}) fold(id);
-    }
-    else if(page==4)
-        for(auto id:{"FM","UNISON","PLUCK","REVERB"}) fold(id);
-    if(key!=graphKey)
-    {
-        graphKey=key;
-        if(page==0 && !waveEditor)timbreGraph.updateShape();
-        if(page==4)preview.repaint();
+        const double key=raw("FM")+1.7*raw("UNISON")+2.3*raw("PLUCK")+3.1*raw("REVERB");
+        if(key!=graphKey){graphKey=key;preview.repaint();}
     }
 }
 
@@ -899,6 +837,7 @@ void LOLAudioProcessorEditor::timerCallback()
     const double now=juce::Time::getMillisecondCounterHiRes();
     const float dt=lastFrame==0 ? 1.f/60 : std::clamp((float)((now-lastFrame)*.001),.001f,.08f);
     lastFrame=now;
+    stepCarousel(now*.001);
     ++tick;
     if(tick%3==0) updateControls();
     if(page==1)
@@ -933,7 +872,7 @@ void LOLAudioProcessorEditor::timerCallback()
     staleTime=fresh?0.f:std::min(staleTime+dt,1.f);
     const float rms=staleTime>.25f?0.f:std::sqrt(power/512.f);
     const bool playing=rms>.000015f;
-    if(page==0 && !waveEditor)timbreGraph.animate(playing?rms:0.f,dt);
+    timbreGraph.animate(playing?rms:0.f,dt);
     if(!playing && !activeScope) return;
     if(!playing) { activeScope=false;bars.fill(0);scope.repaint();return; }
     if(activeScope && (tick%2)!=0) return;
@@ -1014,25 +953,25 @@ juce::StringArray LOLAudioProcessorEditor::favourites() const
 {
     return juce::StringArray::fromTokens(audioProcessor.parameters.state.getProperty("favoritePresets","").toString(),";","");
 }
+void LOLAudioProcessorEditor::updateNavigation()
+{
+    const bool any=page==4 ? !rows.empty() : !presetItems.empty();
+    previous.setEnabled(any);next.setEnabled(any);
+    surprise.setEnabled(!rows.empty());
+}
+
 void LOLAudioProcessorEditor::rebuild()
 {
     rebuilding=true;
     rows.clear();rowNames.clear();
     auto fav=favourites();auto query=search.getText().trim();int selected=-1;
-    const int cat=category.getSelectedId()-2;
     const int current=shownPresetId;
     for(const auto& item:presetItems)
     {
         const int id=item.id;
         const auto& name=item.name;
-        if(id<=0||!name.containsIgnoreCase(query))continue;
+        if(id<1000||!name.containsIgnoreCase(query))continue;
         if(onlyFavourites.getToggleState()&&!fav.contains(juce::String(id)))continue;
-        if(cat==(int)std::size(categories) && id<1000)continue;
-        if(cat>=0 && cat<(int)std::size(categories))
-        {
-            auto& group=categories[cat].presets;
-            if(std::find(group.begin(),group.end(),id-1)==group.end())continue;
-        }
         if(id==current) selected=(int)rows.size();
         rows.push_back(id);rowNames.add(name);
     }
@@ -1041,8 +980,10 @@ void LOLAudioProcessorEditor::rebuild()
     list.deselectAllRows();
     if(selected>=0)list.selectRow(selected);
     list.repaint();
-    favourite.setToggleState(fav.contains(juce::String(current)),juce::dontSendNotification);
-    favourite.setEnabled(current>0);remove.setEnabled(current>=1000);
+    favourite.setToggleState(current>=1000 && fav.contains(juce::String(current)),juce::dontSendNotification);
+    favourite.setEnabled(current>=1000);remove.setEnabled(current>=1000);
+    updateNavigation();
+    if(page==4)canvas.repaint(list.getBounds());
     preview.repaint();rebuilding=false;
 }
 void LOLAudioProcessorEditor::selectedRowsChanged(int row)

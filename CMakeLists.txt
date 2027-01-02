@@ -33,6 +33,14 @@ juce_add_binary_data(LOLCanvas
     SOURCES
         Assets/Canvas/linen.png
         Assets/Canvas/panel.png
+        Assets/Canvas/paint-stroke-00.png
+        Assets/Canvas/paint-stroke-01.png
+        Assets/Canvas/paint-stroke-02.png
+        Assets/Canvas/paint-stroke-03.png
+        Assets/Canvas/paint-stroke-04.png
+        Assets/Canvas/paint-stroke-05.png
+        Assets/Canvas/paint-stroke-06.png
+        Assets/Canvas/paint-stroke-07.png
         Assets/Canvas/pearl-knob.png
         Assets/Canvas/amethyst-button.png
         Assets/Canvas/ivory-button.png

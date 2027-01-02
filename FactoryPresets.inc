@@ -42,18 +42,58 @@ void LOLAudioProcessorEditor::markCustom()
     audioProcessor.parameters.state.setProperty("userPreset", "", nullptr);
 }
 
+void LOLAudioProcessorEditor::initSound()
+{
+    // One dry sine, open filter, full sustain. Use the same parameter
+    // gestures and lock handling as the existing preset loader.
+    batching=true;
+    for(auto* base:audioProcessor.getParameters())
+        if(auto* p=dynamic_cast<juce::RangedAudioParameter*>(base))
+            setParameter(p->getParameterID().toRawUTF8(),p->convertFrom0to1(p->getDefaultValue()));
+    for(auto* id:{"SHAPE_A","OSC_MIX","OSC_B_LEVEL","FM","SUB","RESONANCE",
+                  "FENV","MOVEMENT","DELAY","REVERB"})
+        setParameter(id,0);
+    setParameter("CUTOFF",18000);
+    setParameter("ATTACK",.005f);
+    setParameter("SUSTAIN",1);
+    setParameter("RELEASE",.12f);
+    commitBatch();
+    markCustom();
+    presetTitle.setButtonText("Init");
+    updateControls();
+    rebuild();
+}
+
 void LOLAudioProcessorEditor::refreshPresets()
 {
+    auto files=library.findChildFiles(juce::File::findFiles,false,"*.lolpreset");
+    files.sort();
+    // Existing user IDs are sorted file indices. If Save or Rescan moves a
+    // row, keep its star with the same file. Leave legacy IDs untouched.
+    if(!userPresets.isEmpty() && files!=userPresets)
+    {
+        auto fav=favourites();
+        for(int i=fav.size();--i>=0;)
+        {
+            const int old=fav[i].getIntValue()-1000;
+            if(old<0 || old>=userPresets.size())continue;
+            const int moved=files.indexOf(userPresets[old]);
+            if(moved<0)fav.remove(i);
+            else fav.set(i,juce::String(1000+moved));
+        }
+        audioProcessor.parameters.state.setProperty("favoritePresets",fav.joinIntoString(";"),nullptr);
+    }
+    userPresets=std::move(files);
     presetItems.clear();
-    for(const auto& group:categories)
-        for(int index:group.presets)
-            presetItems.push_back({index+1,presetNames[index]});
-
-    userPresets = presetFolder().findChildFiles(juce::File::findFiles, false, "*.lolpreset");
-    userPresets.sort();
     for(int i=0;i<userPresets.size();++i)
         presetItems.push_back({1000+i,userPresets[i].getFileNameWithoutExtension()});
-    shownPresetId=-1;
+    // A project may refer to a factory sound or a missing user file. Neither
+    // puts a placeholder in the catalogue nor changes the restored patch.
+    const auto name=audioProcessor.parameters.state.getProperty("userPreset","").toString();
+    int current=0;
+    for(const auto& item:presetItems)if(item.name==name){current=item.id;break;}
+    if(current!=shownPresetId || current!=0)showPresetName(current);
+    updateNavigation();
 }
 
 void LOLAudioProcessorEditor::selectPreset(int id)
@@ -120,11 +160,11 @@ void LOLAudioProcessorEditor::savePreset()
         const auto name = juce::File::createLegalFileName(
             safe->saveWindow->getTextEditorContents("name").trim());
         safe->saveWindow.reset();
-        if (result != 1 || name.isEmpty() || presetFolder().createDirectory().failed())
+        if (result != 1 || name.isEmpty() || safe->library.createDirectory().failed())
             return;
 
         // Never overwrites: an existing name gets a number added.
-        const auto file = presetFolder().getNonexistentChildFile(name, ".lolpreset");
+        const auto file = safe->library.getNonexistentChildFile(name, ".lolpreset");
         if (auto xml = safe->audioProcessor.stateWithWaves().createXml())
             if (xml->writeTo(file))
             {

@@ -2,6 +2,7 @@
 #include "PluginProcessor.h"
 #include "Variation.h"
 #include "WaveEditor.h"
+#include "Carousel.h"
 
 class PearlLook final : public juce::LookAndFeel_V4
 {
@@ -43,7 +44,6 @@ public:
     enum class Type {timbre,filter,envelope};
     LOLGraph(LOLAudioProcessor&, Type);
     std::function<void()> onEdit;
-    void updateShape();
     void animate(float rms,float dt);
     void paint(juce::Graphics&) override;
     void mouseDown(const juce::MouseEvent&) override;
@@ -56,18 +56,16 @@ private:
     std::vector<const char*> parameterIDs() const;
     LOLAudioProcessor& processor;
     const Type type;
-    static constexpr int points=192;
-    std::array<float,points+1> shapeNow {},shapeGoal {};
-    float energy=0, motion=0, gainNow=0, gainGoal=0;
-    bool initialShape=true, morphing=false;
+    float energy=0, motion=0, frameCost=0, elapsed=0;
     juce::Image film;
-    void drawRibbon(juce::Graphics&,juce::Rectangle<float>);
+    void drawRibbon(juce::Graphics&);
     int dragged=-1;
     std::vector<juce::RangedAudioParameter*> gestures;
 };
 
 class LOLAudioProcessorEditor final : public juce::AudioProcessorEditor,
-                                      private juce::Timer, private juce::ListBoxModel
+                                      private juce::Timer, private juce::ListBoxModel,
+                                      private juce::ComboBox::Listener, private juce::Button::Listener
 {
 public:
     explicit LOLAudioProcessorEditor(LOLAudioProcessor&);
@@ -96,6 +94,15 @@ private:
     LOLAudioProcessor& audioProcessor;
     PearlLook look;
     Panel canvas, scope, motionView, meter, preview, filterReadout;
+    Panel slide;
+    canvasPaint::Carousel carousel;
+    juce::Image slideFrom,slideTo,slideFrame;
+    bool capturingPage=false;
+    float viewportScale=1152.f/1672.f;
+    juce::Image capturePage(float scale);
+    void switchPage(int,bool);
+    void stepCarousel(double now);
+    void finishCarousel();
     // Five independent centre panels and a shared header and footer.
     // These layers contain only surface relief, never text or live controls.
     std::array<juce::Image,7> paper;
@@ -113,9 +120,9 @@ private:
     struct PresetItem { int id; juce::String name; };
     std::vector<PresetItem> presetItems;
     Button presetTitle;
-    Box family, target, arp, speed, octaves, distortion, slope, category;
+    Box family, target, arp, speed, octaves, distortion, slope;
     Button previous,next,save,undo,bright,edit,randomFilter,sync,generate,mutate;
-    Button favourite,onlyFavourites,remove,surprise;
+    Button favourite,onlyFavourites,remove,surprise,init,rescan;
     std::vector<std::unique_ptr<APVTS::ComboBoxAttachment>> boxes;
     std::unique_ptr<APVTS::ButtonAttachment> syncLink;
     LOLGraph timbreGraph,filterGraph,envelopeGraph;
@@ -127,14 +134,13 @@ private:
     std::vector<int> rows;
     juce::StringArray rowNames;
     bool rebuilding=false;
+    juce::File library;
     juce::Array<juce::File> userPresets;
     int page=-1,shownPresetId=-1;
     juce::TooltipWindow tips;
     std::unique_ptr<juce::AlertWindow> saveWindow;
     std::unique_ptr<LOLWaveEditor> waveEditor;
-    std::array<const LOLAudioProcessor::CustomBank*,3> viewedBanks {};
     void toggleWaveEditor();
-    void drawTimbreTrim(juce::Graphics&);
     std::vector<std::pair<juce::RangedAudioParameter*,float>> pending;
     bool batching=false;
     juce::dsp::FFT fft {9};
@@ -161,6 +167,8 @@ private:
     void place(juce::Component&,int,Rect);
     void button(Button&,juce::String,int,Rect,std::function<void()>);
     void choice(Box&,const char*,int,Rect);
+    void comboBoxChanged(Box*) override;
+    void buttonClicked(juce::Button*) override;
     void knob(const char*,const char*,int,int,int,int,int);
     void timerCallback() override;
     void drawBase(juce::Graphics&,int);
@@ -176,7 +184,9 @@ private:
     void selectedRowsChanged(int) override;
     void paintListBoxItem(int,juce::Graphics&,int,int,bool) override;
     void markCustom();
+    void initSound();
     void refreshPresets();
+    void updateNavigation();
     void selectPreset(int);
     void showPresetName(int);
     void savePreset();

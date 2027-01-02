@@ -1,139 +1,169 @@
 #pragma once
-#include <cstring>
 #include "CanvasPaint.h"
+#include <array>
 
 namespace canvasPaint
 {
-// Fixed-seed grain for the live Timbre ribbon.
-inline float scatter(int x,int y)
+// LOL-Timbre-Vlad-Preset.json. Visual constants only, independent of APVTS.
+struct Gradient
 {
-    auto n=(std::uint32_t)x*0x3c6ef35fu+(std::uint32_t)y*0x9e3779b9u;
-    n=(n^(n>>15))*0x85ebca6bu;
-    return (float)((n^(n>>13))>>8)*(1.f/16777216.f);
-}
-inline float pigmentNoise(float x,float y)
-{
-    const int a=(int)std::floor(x),b=(int)std::floor(y);
-    auto ease=[](float f){return f*f*(3-2*f);};
-    const float u=ease(x-a),v=ease(y-b);
-    return (1-v)*((1-u)*scatter(a,b)+u*scatter(a+1,b))
-             +v*((1-u)*scatter(a,b+1)+u*scatter(a+1,b+1));
-}
-inline float bell(float v) { return std::exp(-v*v); }
-
-// A straight strip of impasto in brush coordinates, shared by every editor.
-// Columns run along the grain. Each holds a continuous colour/opacity profile
-// from one feathered edge to the other, in premultiplied JUCE ARGB order.
-struct RibbonPaint
-{
-    static constexpr int length=1344, depth=288;
-    std::vector<std::uint32_t> ink;
-    RibbonPaint() : ink(length*depth)
+    static constexpr int count=32;
+    static constexpr float thickness=.44f, length=1.f, spread=.43f, chaos=.55f;
+    static constexpr float speed=45.f, relief=.58f, contrast=.52f, gold=1.f;
+    static constexpr float amplitude=.64f, idle=.08f;
+    static constexpr float tau=6.28318530718f;
+    static constexpr int steps=144;
+    using Pixel=std::uint32_t;
+    struct Point { float centre, band; };
+    struct Stroke
     {
-        for(int i=0;i<length;++i)
+        int material;
+        float v,left,right,hz,rate,rate2,offset,offset2;
+        std::array<float,steps+1> curl,width;
+        // Column-major premultiplied pigments, shared between plug-in instances.
+        std::vector<Pixel> high,low;
+    };
+    std::array<Stroke,count> strokes;
+    static float seed(int n)
+    {
+        const double a=std::sin(n*127.1+311.7)*43758.5453123;
+        return (float)(a-std::floor(a));
+    }
+    Gradient()
+    {
+        for(int j=0;j<count;++j)
         {
-            const float u=(i+.5f)/length;
-            // Tune a comb of fine illuminated filaments in local ribbon
-            // coordinates. The pigment map is shared, never a stored wave.
-            const float phase=u*15.94f-.34f;
-            const float bend=std::sin(phase);
-            const float gleam=std::sin(phase-.52f);
-            const float arch=.26f*std::sin(39*u)+.13f*std::sin(23*u);
-            const float highlight=-.32f*bend-.03f*std::cos(phase)+.075f*std::sin(34*u);
-            const float spark=std::pow(std::abs(gleam),5.f)*(.88f+.12f*std::cos(31*u));
-            const float tail=sat(26.f*std::min(u,1-u));
-            for(int j=0;j<depth;++j)
+            auto& s=strokes[(size_t)j];
+            s.v=2.f*j/(count-1)-1;
+            const float edge=std::abs(s.v), span=std::min(.99f,.31f+.72f*length);
+            s.left=std::max(.025f,.5f-span/2+.028f*(seed(j+3)-.5f));
+            s.right=std::min(.975f,.5f+span/2+.028f*(seed(j+7)-.5f));
+            const int pigment=edge>.83f ? 0 : edge>.62f ? 1 : edge>.38f ? 5 : 3;
+            s.material=seed(j+11)<gold*.65f ? 6 : (pigment==3 && seed(j+34)<=.48f ? 4 : pigment);
+            s.hz=10+4*seed(j+61);s.rate=1.9f+seed(j+9);s.rate2=1.4f+seed(j+21);
+            s.offset=tau*seed(j+4);s.offset2=tau*seed(j+6);
+            for(int i=0;i<=steps;++i)
             {
-                const float t=2.5f*((j+.5f)/depth-.5f);
-                const float displacement=arch+.23f*std::sin(21*u+5*t)+.095f*std::sin(42*u+10*t);
-                const float lane=8.72f*t+displacement+.068f*std::sin(37*t+17*u);
-                const float hair=bell(5.f*std::sin(3.14159f*(lane*.81f+.45f*std::sin(19*u+4*t))));
-                const float d=lane-std::round(lane);
-                const float sheen=bell(5.9f*d);
-                const float ridge=bell(12.f*d);
-                const float thread=pigmentNoise(13*u,std::round(lane)+17);
-                const float edge=std::abs(t);
-                const float body=bell(2.78f*(t-.092f*bend));
-                const float lustre=(sheen*94+ridge*104)*(.31f+1.04f*thread)*(.63f+.42f*edge)+hair*38;
-                const float core=bell((t-highlight)*3.6f)*spark;
-                const float gold=bell((t-highlight)*7.f)*spark;
-                const float red=150-82*body+34*edge+lustre+156*core+89*gold;
-                const float green=3-21*body+82*edge+lustre+147*core+109*gold;
-                const float blue=253-84*body+lustre*.81f+13*core-55*gold;
-                const float feather=sat((1.12f-edge)*2.1f);
-                const float fibre=sat(.72f*feather+.21f*body+.53f*sheen+.2f*thread+core);
-                const float opacity=fibre*sat((1.06f-edge)*11.f)*(tail+(1-tail)*(.05f+.91f*sheen));
-                const float shadow=.33f*bell((t-.9f)*3.6f)*(1-opacity)*sat((1.22f-t)*6)*tail;
-                const float alpha=opacity+shadow;
-                auto channel=[&](float v,float under){
-                    return (std::uint32_t)(std::clamp(v,0.f,255.f)*opacity+under*shadow+.5f);
+                const float u=(float)i/steps;
+                s.curl[(size_t)i]=.005f*std::sin(18*u+s.v*4.5f+tau*seed(j+5));
+                const float wave=std::sin(17*u+tau*seed(j+2));
+                s.width[(size_t)i]=(.012f+.047f*thickness)*(1.12f-.24f*edge)*(.82f+.24f*wave*wave);
+            }
+        }
+    }
+
+    static Pixel tint(Pixel p,float strength)
+    {
+        // Decode JUCE premultiplied pixels to straight colour for the Lab
+        // contrast/relief and Gradient lift, then premultiply exactly once.
+        const float a=(float)(p>>24);
+        if(a==0)return 0;
+        auto channel=[&](int bit){return (((p>>bit)&255)*255.f/a-127.5f)*(.8f+contrast*.4f)+127.5f;};
+        float r=channel(16),g=channel(8),b=channel(0);
+        const float gray=.213f*r+.715f*g+.072f*b;
+        auto light=[=](float c){return gray+(c-gray)*(.85f+relief*.30f);};
+        r=light(r);g=light(g);b=light(b);
+        const float purple=sat((b-g+4)/55);
+        const float lift=.08f+strength*purple;
+        auto mix=[=](float c,float rim){return (Pixel)(sat((c+(rim-c)*lift)/255)*a+.5f);};
+        return (p&0xff000000u)|(mix(r,245)<<16)|(mix(g,218)<<8)|mix(b,255);
+    }
+
+    void load(int id,const Surface& source)
+    {
+        // Filter the transparent paint along its short axis before warping.
+        // Each mip level holds pigment only, no wave coordinates or UI.
+        for(auto& s:strokes)
+        {
+            if(s.material!=id)continue;
+            const float lift=.10f+.46f*std::pow(std::abs(s.v),.66f);
+            s.high.resize(1024*32);s.low.resize(512*16);
+            for(int x=0;x<1024;++x)
+            {
+                auto u=Surface::split((x+.5f)*source.width/1024,source.width);
+                auto sample=[&](float y){
+                    auto v=Surface::split(y*source.height/32,source.height);
+                    auto* row=source.data+v.index*source.stride;
+                    return Surface::mix(Surface::interpolate(row,u),Surface::interpolate(row+source.stride,u),v.fraction);
                 };
-                ink[(size_t)(i*depth+j)]=((std::uint32_t)(255*alpha+.5f)<<24)
-                    | (channel(red,111)<<16) | (channel(green,31)<<8) | channel(blue,174);
+                for(int y=0;y<32;++y)
+                {
+                    const auto outer=Surface::mix(sample(y+.14f),sample(y+.86f),128);
+                    s.high[(size_t)(x*32+y)]=tint(Surface::mix(sample(y+.5f),outer,155),lift);
+                }
             }
-        }
-        // Prefilter sub-pixel highlights once so they travel smoothly
-        // through a screen pixel at 100% as well as HiDPI.
-        for(int i=0;i<length;++i)
-        {
-            auto* p=ink.data()+i*depth;
-            auto prev=p[0];
-            for(int j=1;j<depth-1;++j)
-            {
-                const auto centre=p[j];
-                p[j]=blend(centre,blend(prev,p[j+1],128),128);
-                prev=centre;
-            }
+            for(int x=0;x<512;++x)
+                for(int y=0;y<16;++y)
+                {
+                    const auto* p=s.high.data()+64*x+2*y;
+                    s.low[(size_t)(16*x+y)]=Surface::mix(Surface::mix(p[0],p[1],128),Surface::mix(p[32],p[33],128),128);
+                }
         }
     }
 
-    // Sub-pixel interpolation prevents the bright strands from shimmering
-    // when the audio follower moves the curve by less than one pixel.
-    static std::uint32_t blend(std::uint32_t a,std::uint32_t b,std::uint32_t f)
+    static Pixel over(Pixel src,Pixel dst)
     {
-        constexpr std::uint32_t mask=0x00ff00ffu;
-        auto pair=[=](std::uint32_t p,std::uint32_t q){
-            return (((p&mask)*(256-f)+(q&mask)*f)>>8)&mask;
-        };
-        return pair(a,b)|(pair(a>>8,b>>8)<<8);
+        constexpr Pixel mask=0x00ff00ffu;
+        const Pixel a=src>>24, k=256-a-(a>>7);
+        auto scale=[=](Pixel v){return ((((v&mask)*k)+0x00800080u)>>8)&mask;};
+        return src+scale(dst)+(scale(dst>>8)<<8);
     }
 
-    template<class Profile>
-    void warp(const Profile& profile,int w,int h,float yScale,float top,
-              std::uint8_t* pixels,int stride) const
+    // Render only the visible rows of the Timbre panel, with the original
+    // normalised panel coordinates. No allocations or texture decoding here.
+    void draw(std::uint8_t* pixels,int stride,int w,int h,float panelHeight,float top,
+              float seconds,float energy) const
     {
-        for(int x=0;x<w;++x)
+        const float t=seconds*speed/45.f;
+        const float motion=(idle+(1-idle)*energy)*chaos;
+        const float phaseOffset=.035f*std::sin(t*.8f);
+        std::array<Point,steps+1> curve;
+        for(int i=0;i<=steps;++i)
         {
-            const float u=(x+.5f)/w;
-            const float index=u*(profile.size()-1);
-            const int k=(int)index;
-            const auto& a=profile[(size_t)k];
-            const auto& b=profile[(size_t)k+1];
-            auto mix=[=](float left,float right){return left+(right-left)*(index-k);};
-            const float mid=(mix(a.y,b.y)-top)*yScale;
-            const float width=std::max(.01f,mix(a.width,b.width)*yScale);
-            const float shear=mix(a.shear,b.shear)*.72f;
-            const auto* fibre=ink.data()+(int)(u*length)*depth;
-            const int first=std::max(0,(int)(mid-1.6f*width));
-            const int last=std::min(h,(int)(mid+1.6f*width)+1);
-            const float inverse=1.f/width;
-            // The mapping is quadratic. Advance it by finite differences
-            // rather than computing the warp and converting twice per pixel.
-            const float v=(first+.5f-mid)*inverse;
-            const float step=inverse*(depth*.4f);
-            float position=(v*(1-shear*v)*.4f+.5f)*depth-.5f;
-            float delta=step*(1-shear*(2*v+inverse));
-            const float curvature=2*step*shear*inverse;
-            for(int y=first;y<last;++y)
+            const float u=(float)i/steps;
+            const float phase=tau*2.50f*u-.35f+.17f*std::sin(u*7)+phaseOffset;
+            const float edge=std::sin(phase+.58f);
+            curve[(size_t)i]={.505f-(.055f+.101f*amplitude)*(1+.12f*std::sin(u*5+.50f))*std::sin(phase)
+                                -.009f*std::sin(phase*2+.45f),
+                              (.059f+.023f*edge*edge)*(.89f+.11f*std::pow(std::max(0.f,std::sin(.5f*tau*u)),.4f))};
+        }
+        const int depth=w>790 ? 32 : 16, columns=depth*32;
+        for(const auto& s:strokes)
+        {
+            const auto& paint=depth==32?s.high:s.low;
+            if(paint.empty())continue;
+            std::array<float,steps+1> path;
+            for(int i=0;i<=steps;++i)
             {
-                const float sample=position;
-                position+=delta;
-                delta-=curvature;
-                if(!(sample>=0 && sample<depth-1))continue;
-                const auto fixed=(std::uint32_t)(sample*256);
-                const auto j=fixed>>8;
-                const auto colour=blend(fibre[j],fibre[j+1],fixed&255u);
-                std::memcpy(pixels+stride*y+x*4,&colour,4);
+                const float u=(float)i/steps;
+                const float drift=motion*((.015f+.05f*std::abs(s.v))*std::sin(u*s.hz+t*s.rate+s.offset)
+                                           +.015f*std::sin(u*29-t*s.rate2+s.offset2));
+                const auto p=curve[(size_t)i];
+                path[(size_t)i]=(p.centre+p.band*s.v*(1+1.15f*spread*energy)+drift+s.curl[(size_t)i])*panelHeight-top;
+            }
+            const int start=(int)(s.left*w),end=(int)(s.right*w);
+            const float scale=panelHeight*(1-.39f*spread*energy);
+            for(int x=start;x<end;++x)
+            {
+                const float u=(x+.5f)*steps/w;
+                const int i=(int)u;
+                auto interp=[&](const auto& a){return a[(size_t)i]+(u-i)*(a[(size_t)i+1]-a[(size_t)i]);};
+                const float width=interp(s.width)*scale, y0=interp(path)-.5f*width;
+                const int first=std::max(0,(int)std::ceil(y0-.5f));
+                const int last=std::min(h,(int)std::ceil(y0+width-.5f));
+                const auto* col=paint.data()+(int)((x-start+.5f)*columns/(end-start))*depth;
+                const float step=(depth-1)/width;
+                float q=(first+.5f-y0)*step;
+                for(int y=first;y<last;++y,q+=step)
+                {
+                    const unsigned pos=(unsigned)std::clamp(q*256,0.f,(depth-1)*256.f-1);
+                    const auto k=pos>>8;
+                    const auto src=Surface::mix(col[k],col[k+1],pos&255);
+                    if(src==0)continue;
+                    auto* pixel=pixels+y*stride+x*4;
+                    const auto value=over(src,Surface::read(pixel));
+                    std::memcpy(pixel,&value,4);
+                }
             }
         }
     }

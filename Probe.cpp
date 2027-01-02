@@ -19,6 +19,16 @@ int runPearlChecks()
         };
         check(editor.getWidth()==1152 && editor.getHeight()==648 && !editor.isResizable(),"fixed size");
         check(!source.parameters.state.hasProperty("uiScale"),"old scale removed");
+        // A private test directory, never the musician's preset folder.
+        const auto folder=juce::File::createTempFile("LOL-checks");
+        if(folder.exists() || folder.createDirectory().failed())return 1;
+        editor.library=folder;
+        editor.rescan.onClick();
+        check(editor.getNumRows()==0 && !editor.next.isEnabled() && !editor.surprise.isEnabled(),"empty My Sounds");
+        check((int)source.parameters.state.getProperty("presetIndex")==1 &&
+              editor.presetTitle.getButtonText()=="Custom","factory state hidden and intact");
+        editor.next.onClick();editor.previous.onClick();editor.surprise.onClick();
+        check((int)source.parameters.state.getProperty("presetIndex")==1,"empty navigation");
         int hits=0;
         auto hit=[&](juce::Component& item)
         {
@@ -165,17 +175,33 @@ int runPearlChecks()
         check(editor.presetTitle.getButtonText()=="Custom","custom title");
         editor.presetTitle.onClick();
         check(editor.page==4 && !editor.waveEditor && held(),"open presets during note");
+        // Capture adjacent pages, reverse without jumping, then interrupt
+        // repeatedly. Unattached headless editors normally skip animation.
+        editor.switchPage(3,true);
+        editor.stepCarousel(editor.carousel.start+.094);
+        const float pos=editor.carousel.position;
+        check(editor.slide.isVisible() && editor.slideFrame.isValid() && editor.carousel.direction==-1
+              && pos>.52f && pos<.55f,"carousel ease and direction");
+        editor.switchPage(4,true);
+        check(std::abs(editor.carousel.position+pos-1)<.001f,"carousel reverse");
+        for(int dest:{0,1,2,3,4,0,3,1,4})
+        {
+            editor.switchPage(dest,true);
+            editor.stepCarousel(editor.carousel.start+.05);
+            check(editor.slide.getBounds()==juce::Rectangle<int>(0,88,1672,548)
+                  && editor.slideFrame.isValid() && editor.page==dest,"carousel retarget");
+        }
+        advance(4);check(held(),"note survives tab changes");
         notes.addEvent(juce::MidiMessage::noteOff(1,60),0);
         advance(260);check(!held(),"note releases");
         source.releaseResources();
-        editor.next.onClick();
-        int firstId=editor.shownPresetId;
-        editor.next.onClick();check(editor.shownPresetId!=firstId,"next preset");
-        editor.previous.onClick();check(editor.shownPresetId==firstId,"previous preset");
+        editor.stepCarousel(editor.carousel.start+.471);
+        check(!editor.slide.isVisible() && !editor.slideFrame.isValid(),"live controls after carousel");
         source.setStateInformation(initialState.getData(),(int)initialState.getSize());
         editor.showPage(0);
-        // Exercise the same component bindings as the visible editor. No file
-        // chooser, deletion, or writing to the user's preset directory.
+        check((int)source.parameters.state.getProperty("presetIndex")==1 &&
+              editor.shownPresetId==0,"legacy patch restored without a factory row");
+        // Exercise the visible controls without writing to the user's folder.
         for(auto& knob:editor.knobs)
         {
             auto* p=source.parameters.getParameter(knob->id);
@@ -214,12 +240,43 @@ int runPearlChecks()
         check(editor.raw("SYNC")>0,"Tempo Sync");
         editor.sync.setToggleState(false,juce::sendNotificationSync);
         editor.showPage(4);
-        editor.category.setSelectedId(2,juce::sendNotificationSync);
-        check(editor.getNumRows()==8,"Digital Plucks");
-        editor.category.setSelectedId(1,juce::sendNotificationSync);
+        const auto alpha=folder.getChildFile("Alpha.lolpreset");
+        const auto beta=folder.getChildFile("Beta.lolpreset");
+        auto fixture=[&](const juce::File& file,float amount){
+            editor.setParameter("FM",amount);
+            auto xml=source.stateWithWaves().createXml();
+            check(xml && xml->writeTo(file),"temporary state fixture");
+        };
+        fixture(beta,.3f);
+        editor.rescan.onClick();
+        editor.next.onClick();
+        check(editor.shownPresetId==1000 && editor.presetTitle.getButtonText()=="Beta","user file");
+        source.parameters.state.setProperty("favoritePresets","2",nullptr);
+        editor.favourite.onClick();
+        fixture(alpha,.1f);
+        const auto beforeA=alpha.loadFileAsString(),beforeB=beta.loadFileAsString();
+        editor.rescan.onClick();
+        check(editor.getNumRows()==2 && editor.shownPresetId==1001,"rescan sorted names");
+        editor.onlyFavourites.setToggleState(true,juce::dontSendNotification);editor.rebuild();
+        check(editor.rows==std::vector<int>{1001} && editor.favourites().contains("2"),"favourite follows file");
+        editor.surprise.onClick();
+        check(std::abs(editor.raw("FM")-.3f)<.001f,"random filtered user patch");
+        editor.onlyFavourites.setToggleState(false,juce::dontSendNotification);editor.rebuild();
+        editor.next.onClick();check(editor.shownPresetId==1000,"next wraps");
+        editor.previous.onClick();check(editor.shownPresetId==1001,"previous wraps");
         editor.search.setText("Soft Pluck",false);editor.rebuild();
-        check(editor.getNumRows()==1,"preset search");
+        check(editor.getNumRows()==0 && !editor.next.isEnabled(),"no factory search results");
+        editor.search.setText("Alp",false);editor.rebuild();
+        editor.next.onClick();
+        check(editor.rows==std::vector<int>{1000} && std::abs(editor.raw("FM")-.1f)<.001f,"search and arrows");
         editor.search.setText({},false);editor.rebuild();
+        editor.init.onClick();
+        check(editor.raw("OSC_MIX")==0 && editor.raw("SHAPE_A")==0 && editor.raw("REVERB")==0
+              && editor.raw("SUSTAIN")==1 && editor.shownPresetId==0 && editor.getNumRows()==2,"dry Init");
+        check(alpha.loadFileAsString()==beforeA && beta.loadFileAsString()==beforeB,"user files unchanged");
+        alpha.deleteFile();beta.deleteFile();folder.deleteFile();
+        editor.rescan.onClick();
+        check(editor.getNumRows()==0 && !editor.remove.isEnabled(),"rescan empty");
         editor.family.setSelectedId(1,juce::sendNotificationSync);
         editor.chaos.setValue(74,juce::sendNotificationSync);
         check((int)source.parameters.state.getProperty("pearlFamily")==1 && (int)source.parameters.state.getProperty("pearlChaos")==74,"generator controls");

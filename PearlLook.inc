@@ -38,7 +38,7 @@ void line(G& g,const juce::Path& p,float w,C c)
     g.strokePath(p,juce::PathStrokeType(w,juce::PathStrokeType::curved,juce::PathStrokeType::rounded));
 }
 
-// The five blank materials are part of the plug-in, independent of the host's
+// The blank materials are part of the plug-in, independent of the host's
 // working directory. Decode once, in software so source pixels stay CPU-local.
 using Image=juce::Image;
 Image readMaterial(const char* filename)
@@ -78,7 +78,18 @@ struct Materials
     const Image cap=crop(readMaterial("pearl-knob.png"),nacre);
     const Image jewel=crop(readMaterial("amethyst-button.png"),crystal);
     const Image porcelain=crop(readMaterial("ivory-button.png"),ivory);
-    RibbonPaint ribbon;
+    Gradient ribbon;
+    Materials()
+    {
+        for(int i=0;i<8;++i)
+        {
+            const auto name=juce::String("paint-stroke-0")+juce::String(i)+".png";
+            const auto paint=readMaterial(name.toRawUTF8());
+            if(!paint.isValid())continue;
+            Image::BitmapData pixels(paint,Image::BitmapData::readOnly);
+            ribbon.load(i,{pixels.data,pixels.width,pixels.height,pixels.lineStride});
+        }
+    }
 };
 const Materials& materials() { static const Materials m; return m; }
 
