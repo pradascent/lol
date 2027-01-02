@@ -91,6 +91,89 @@ int runPearlChecks()
                 check(image.isValid() && builds==editor.layerBuilds,"cache reuse");
             }
         }
+        // A non-text click must not take typing-keyboard note-off events
+        // away from the host. Exercise the inline tools during a held note.
+        auto passive=[&](juce::Component& c)
+        {
+            check(!c.getWantsKeyboardFocus() && !c.getMouseClickGrabsKeyboardFocus(),
+                  "keyboard focus "+c.getName());
+        };
+        passive(editor);passive(editor.list);passive(editor.presetTitle);
+        for(auto& tab:editor.tabs)passive(tab);
+        for(auto& knob:editor.knobs)passive(knob->dial);
+        for(auto& page:editor.pages)for(auto* child:page)
+            if(child!=&editor.search)passive(*child);
+        check(editor.search.getWantsKeyboardFocus(),"preset text input");
+        juce::MemoryBlock initialState;
+        source.getStateInformation(initialState);
+        source.setRateAndBufferSizeDetails(48000,128);
+        source.prepareToPlay(48000,128);
+        juce::AudioBuffer<float> block(2,128);
+        juce::MidiBuffer notes;
+        auto advance=[&](int count)
+        {
+            for(int i=0;i<count;++i)
+            {
+                block.clear();source.processBlock(block,notes);notes.clear();
+                check(block.getMagnitude(0,128)<1.f,"wave transition peak");
+            }
+        };
+        auto held=[&]{
+            for(int i=0;i<source.synth.getNumVoices();++i)
+                if(source.synth.getVoice(i)->isVoiceActive())return true;
+            return false;
+        };
+        notes.addEvent(juce::MidiMessage::noteOn(1,60,.75f),0);
+        advance(12);check(held(),"note starts");
+        editor.edit.onClick();
+        check(editor.waveEditor && editor.waveEditor->getParentComponent()==&editor.canvas
+              && !editor.timbreGraph.isVisible(),"inline wave editor");
+        if(auto* wave=editor.waveEditor.get())
+        {
+            for(auto* tool:wave->tools())
+            {
+                passive(*tool);
+                check(wave->getLocalBounds().contains(tool->getBounds()),"wave tool bounds");
+            }
+            const auto initial=wave->cycle();
+            wave->plot.beginning();wave->plot.draw({15.f,50.f});wave->plot.draw({302.f,170.f});
+            check(initial!=wave->cycle(),"draw wave");
+            wave->undo.onClick();
+            check(initial==wave->cycle() && !wave->undo.isEnabled(),"one undo per drag");
+            int stock[]={1,0,4};
+            for(int i=0;i<3;++i)
+            {
+                wave->selectors[(size_t)i].onClick();
+                wave->random.onClick();wave->apply.onClick();advance(5);
+                const auto applied=source.getCustomWave(i);
+                check(wave->liveShape()==5 && applied==wave->cycle(),"apply to chosen OSC");
+                wave->reset.onClick();wave->apply.onClick();advance(5);
+                check(wave->liveShape()==stock[i] && (i==0 || editor.raw("SHAPE_A")==5),"local reset");
+                wave->undo.onClick();advance(5);
+                check(wave->liveShape()==5 && applied==wave->cycle(),"undo reset");
+            }
+            juce::MemoryBlock saved;
+            source.getStateInformation(saved);
+            auto copy=std::make_unique<LOLAudioProcessor>();
+            copy->setStateInformation(saved.getData(),(int)saved.getSize());
+            for(int osc=0;osc<3;++osc)
+            {
+                auto a=source.getCustomWave(osc),b=copy->getCustomWave(osc);
+                for(size_t n=0;n<a.size();++n)check(std::abs(a[n]-b[n])<1.e-5f,"wave round trip");
+            }
+        }
+        check(editor.presetTitle.getButtonText()=="Custom","custom title");
+        editor.presetTitle.onClick();
+        check(editor.page==4 && !editor.waveEditor && held(),"open presets during note");
+        notes.addEvent(juce::MidiMessage::noteOff(1,60),0);
+        advance(260);check(!held(),"note releases");
+        source.releaseResources();
+        editor.next.onClick();
+        int firstId=editor.shownPresetId;
+        editor.next.onClick();check(editor.shownPresetId!=firstId,"next preset");
+        editor.previous.onClick();check(editor.shownPresetId==firstId,"previous preset");
+        source.setStateInformation(initialState.getData(),(int)initialState.getSize());
+        editor.showPage(0);
         // Exercise the same component bindings as the visible editor. No file
         // chooser, deletion, or writing to the user's preset directory.
         for(auto& knob:editor.knobs)
@@ -158,8 +241,7 @@ int runPearlChecks()
         std::cout<<"UI fixed=1152x648 hits="<<hits<<" knobs="<<editor.knobs.size()<<" cached="<<editor.layerBuilds
                  <<" ribbon_ms="<<cost<<" errors="<<failures<<std::endl;
         auto select=[&](int id){
-            editor.presetBox.setSelectedId(id,juce::dontSendNotification);
-            editor.selectPreset();
+            editor.selectPreset(id);
             if ((int)source.parameters.state.getProperty("presetIndex")!=id-1) ++failures;
         };
         for (int id=1; id<=81; ++id) select(id);

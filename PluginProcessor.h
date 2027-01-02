@@ -1,6 +1,7 @@
 #pragma once
 #include <JuceHeader.h>
 #include <array>
+#include "WaveTools.h"
 #include <atomic>
 #include <vector>
 #include <functional>
@@ -63,6 +64,13 @@ public:
     using CustomWave = std::array<float, customSize>;
     struct CustomBank { std::array<std::array<float, customSize + 1>, 17> levels {}; CustomWave source {}; };
     CustomWave getCustomWave(int osc) const;
+    juce::ValueTree stateWithWaves();
+    void restoreCustomWaves(const juce::ValueTree&,bool respectLocks);
+    const CustomBank* customBank(int osc) const noexcept
+    {
+        return customBanks[(size_t)osc].load(std::memory_order_acquire);
+    }
+    static float readBank(const CustomBank*,size_t level,double phase) noexcept;
     void setCustomWave(int osc, const CustomWave& wave); // message thread
     float readCustomWave(int osc, size_t level, double phase) const noexcept;
     float previewWave(int osc, int shape, double phase) const noexcept;
@@ -78,10 +86,11 @@ public:
     std::array<std::atomic<float>, 3> ottMeter {};   // low, mid, high level, 0..1, for the editor
 
 private:
+    friend int runPearlChecks();
     std::array<std::atomic<const CustomBank*>, 3> customBanks {};
     // Published banks remain alive until processor destruction; audio thread never locks or frees.
     std::vector<std::unique_ptr<CustomBank>> customStorage;
-    void restoreCustomWaves();
+
     using Snapshot = std::vector<std::pair<juce::RangedAudioParameter*, float>>;
     std::vector<Snapshot> mutateHistory;   // values from before each mutation
     mutable juce::SpinLock sampleLock;

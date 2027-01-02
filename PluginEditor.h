@@ -1,6 +1,7 @@
 #pragma once
 #include "PluginProcessor.h"
 #include "Variation.h"
+#include "WaveEditor.h"
 
 class PearlLook final : public juce::LookAndFeel_V4
 {
@@ -74,6 +75,7 @@ public:
     void resized() override;
     void paint(juce::Graphics&) override;
     void showPage(int);
+    void mouseDown(const juce::MouseEvent&) override;
 private:
     friend int runPearlChecks();
     using APVTS = juce::AudioProcessorValueTreeState;
@@ -108,7 +110,10 @@ private:
     std::array<Button,3> enables;
     std::array<float,3> previousLevels {1.f,1.f,.26f};
     std::array<Button,5> tabs,filters;
-    Box presetBox, family, target, arp, speed, octaves, distortion, slope, category;
+    struct PresetItem { int id; juce::String name; };
+    std::vector<PresetItem> presetItems;
+    Button presetTitle;
+    Box family, target, arp, speed, octaves, distortion, slope, category;
     Button previous,next,save,undo,bright,edit,randomFilter,sync,generate,mutate;
     Button favourite,onlyFavourites,remove,surprise;
     std::vector<std::unique_ptr<APVTS::ComboBoxAttachment>> boxes;
@@ -126,7 +131,10 @@ private:
     int page=-1,shownPresetId=-1;
     juce::TooltipWindow tips;
     std::unique_ptr<juce::AlertWindow> saveWindow;
-    juce::Component::SafePointer<juce::DialogWindow> waveWindow;
+    std::unique_ptr<LOLWaveEditor> waveEditor;
+    std::array<const LOLAudioProcessor::CustomBank*,3> viewedBanks {};
+    void toggleWaveEditor();
+    void drawTimbreTrim(juce::Graphics&);
     std::vector<std::pair<juce::RangedAudioParameter*,float>> pending;
     bool batching=false;
     juce::dsp::FFT fft {9};
@@ -169,7 +177,8 @@ private:
     void paintListBoxItem(int,juce::Graphics&,int,int,bool) override;
     void markCustom();
     void refreshPresets();
-    void selectPreset();
+    void selectPreset(int);
+    void showPresetName(int);
     void savePreset();
     void resetOscillators();
     void loadPreset(int);

@@ -33,46 +33,56 @@ struct RibbonPaint
         for(int i=0;i<length;++i)
         {
             const float u=(i+.5f)/length;
-            const float phase=u*15.708f;
+            // Tune a comb of fine illuminated filaments in local ribbon
+            // coordinates. The pigment map is shared, never a stored wave.
+            const float phase=u*15.94f-.34f;
             const float bend=std::sin(phase);
-            const float light=std::sin(phase-.73f);
-            const float crest=std::sin(phase-.36f);
-            const float fall=std::cos(phase-.3f);
-            const float centre=-.57f*crest-.185f*fall+.077f*std::sin(34*u+1);
-            const float spark=light*light*light*light*(.79f+.21f*std::cos(26*u+1));
-            const float arch=.083f*std::sin(48*u)+.038f*std::sin(17*u);
+            const float gleam=std::sin(phase-.52f);
+            const float arch=.26f*std::sin(39*u)+.13f*std::sin(23*u);
+            const float highlight=-.32f*bend-.03f*std::cos(phase)+.075f*std::sin(34*u);
+            const float spark=std::pow(std::abs(gleam),5.f)*(.88f+.12f*std::cos(31*u));
+            const float tail=sat(26.f*std::min(u,1-u));
             for(int j=0;j<depth;++j)
             {
                 const float t=2.5f*((j+.5f)/depth-.5f);
-                const float step=t+arch*.43f+.032f*std::sin(29*u+6*t)
-                                  +.024f*std::sin(52*u+9*t)+.014f*std::sin(137*u+4*t);
-                const float rough=pigmentNoise(15*u,18*step)-.5f;
-                const float grain=step+.026f*rough+.005f*(pigmentNoise(40*u,75*step)-.5f);
-                const float rake=pigmentNoise(9*u,31*grain);
-                const float split=pigmentNoise(31*u,56*grain);
-                const float fine=pigmentNoise(55*u,86*grain);
-                const float distance=std::abs(t+.055f*bend+.14f*rough);
-                const float body=bell(1.95f*(t+.059f*crest+.077f*rough));
-                const float edge=sat((1.1f-distance)*2.1f);
-                const float shade=sat((.14f+distance)*1.1f);
-                const float thread=(rake-.5f)*76+(split-.5f)*55+(fine-.5f)*24;
-                const float ridge=bell((rake+.24f*split-.89f)*8);
-                const float gloss=(thread+ridge*37+rough*29)*(.44f+.83f*shade);
-                const float sheen=bell((grain-centre)*3.2f)*spark;
-                const float gleam=bell((grain-centre+.02f)*10)*spark;
-                const float strand=bell((grain-centre-.12f*crest)*43)*spark;
-                const float pearl=gloss+91*sheen+139*gleam+175*strand;
-                const float red=194-93*body+42*shade+pearl;
-                const float green=95-80*body+77*shade+pearl*.94f;
-                const float blue=251-51*body+gloss*.43f+sheen*18-gleam*86+strand*60;
-                const float opacity=sat(edge*edge*(3-2*edge)*(.84f+.18f*body+.13f*rough));
-                const float shadow=.105f*bell((t-.86f)*4.1f)*(1-opacity)*sat((1.17f-t)*6);
+                const float displacement=arch+.23f*std::sin(21*u+5*t)+.095f*std::sin(42*u+10*t);
+                const float lane=8.72f*t+displacement+.068f*std::sin(37*t+17*u);
+                const float hair=bell(5.f*std::sin(3.14159f*(lane*.81f+.45f*std::sin(19*u+4*t))));
+                const float d=lane-std::round(lane);
+                const float sheen=bell(5.9f*d);
+                const float ridge=bell(12.f*d);
+                const float thread=pigmentNoise(13*u,std::round(lane)+17);
+                const float edge=std::abs(t);
+                const float body=bell(2.78f*(t-.092f*bend));
+                const float lustre=(sheen*94+ridge*104)*(.31f+1.04f*thread)*(.63f+.42f*edge)+hair*38;
+                const float core=bell((t-highlight)*3.6f)*spark;
+                const float gold=bell((t-highlight)*7.f)*spark;
+                const float red=150-82*body+34*edge+lustre+156*core+89*gold;
+                const float green=3-21*body+82*edge+lustre+147*core+109*gold;
+                const float blue=253-84*body+lustre*.81f+13*core-55*gold;
+                const float feather=sat((1.12f-edge)*2.1f);
+                const float fibre=sat(.72f*feather+.21f*body+.53f*sheen+.2f*thread+core);
+                const float opacity=fibre*sat((1.06f-edge)*11.f)*(tail+(1-tail)*(.05f+.91f*sheen));
+                const float shadow=.33f*bell((t-.9f)*3.6f)*(1-opacity)*sat((1.22f-t)*6)*tail;
                 const float alpha=opacity+shadow;
                 auto channel=[&](float v,float under){
                     return (std::uint32_t)(std::clamp(v,0.f,255.f)*opacity+under*shadow+.5f);
                 };
                 ink[(size_t)(i*depth+j)]=((std::uint32_t)(255*alpha+.5f)<<24)
-                    | (channel(red,88)<<16) | (channel(green,31)<<8) | channel(blue,118);
+                    | (channel(red,111)<<16) | (channel(green,31)<<8) | channel(blue,174);
+            }
+        }
+        // Prefilter sub-pixel highlights once so they travel smoothly
+        // through a screen pixel at 100% as well as HiDPI.
+        for(int i=0;i<length;++i)
+        {
+            auto* p=ink.data()+i*depth;
+            auto prev=p[0];
+            for(int j=1;j<depth-1;++j)
+            {
+                const auto centre=p[j];
+                p[j]=blend(centre,blend(prev,p[j+1],128),128);
+                prev=centre;
             }
         }
     }

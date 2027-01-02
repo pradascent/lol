@@ -140,6 +140,7 @@ public:
         pitchWheelMoved(wheel);
         frequency = juce::MidiMessage::getMidiNoteInHertz(midiNote);
         amplitude = velocity;
+        for(auto& transition:transitions)transition.prepare(getSampleRate());
         pluck.trigger(velocity);
         smoothPluck.setCurrentAndTargetValue(load("PLUCK"));
         phaseA = phaseB = phaseC = phaseSub = 0.0;
@@ -241,6 +242,9 @@ public:
         const int shapeB = (int)parameters.getRawParameterValue("SHAPE_B")->load();
         const int shapeC = (int)parameters.getRawParameterValue("SHAPE_C")->load();
 
+        transitions[0].request(shapeA,shapeA==5?owner.customBank(0):nullptr);
+        transitions[1].request(shapeB,shapeB==5?owner.customBank(1):nullptr);
+        transitions[2].request(shapeC,shapeC==5?owner.customBank(2):nullptr);
         const float fmAmount = parameters.getRawParameterValue("FM")->load();
         const float subLevel = parameters.getRawParameterValue("SUB")->load();
         const float movement = parameters.getRawParameterValue("MOVEMENT")->load();
@@ -333,21 +337,24 @@ public:
 
         // Morph walks from shape A through the other waves: sine, triangle, saw, square, bright.
         const int order[] = { 0, 3, 1, 2, 4 };
-        const int start = shapeA == 0 ? 0 : shapeA == 3 ? 1 : shapeA == 1 ? 2 : shapeA == 2 ? 3 : 4;
-        const float morphKnob = load("MORPH");
-        float morph = morphKnob;
-        auto oscillator = [&](auto level, double phase)
+        const float morphKnob=load("MORPH");
+        float morph=morphKnob;
+        auto readShape = [&](int index,size_t level,double phase)
         {
-            if (shapeA == 5 || morph <= 0.0f)
-                return shapeA == 5 ? owner.readCustomWave(0, level, phase) : (float)waveBank.read(shapeA, level, phase);
-
-            const float position = morph * 4.0f;
-            const int step = juce::jmin(3, (int)position);
-            const float mix = position - (float)step;
-            const float from = waveBank.read(order[(start + step) % 5], level, phase);
-            const float to = waveBank.read(order[(start + step + 1) % 5], level, phase);
-            return from + (to - from) * mix;
+            return transitions[(size_t)index].sample([&](Transition::Source src)
+            {
+                if(src.shape==5)return LOLAudioProcessor::readBank(src.bank,level,phase);
+                if(index!=0 || morph<=0.f)return waveBank.read(src.shape,level,phase);
+                const int start=src.shape==0 ? 0 : src.shape==3 ? 1 : src.shape==1 ? 2 : src.shape==2 ? 3 : 4;
+                const float position=morph*4.f;
+                const int step=juce::jmin(3,(int)position);
+                const float mix=position-(float)step;
+                const float from=waveBank.read(order[(start+step)%5],level,phase);
+                const float to=waveBank.read(order[(start+step+1)%5],level,phase);
+                return from+(to-from)*mix;
+            });
         };
+        auto oscillator=[&](size_t level,double phase){return readShape(0,level,phase);};
 
         // Supersaw: six more detuned saws, three per side.
         const float super = load("SUPER");
@@ -438,8 +445,8 @@ public:
             const float phaseOffsetB = smoothOscBPhase.getNextValue();
             const float phaseOffsetC = smoothOscCPhase.getNextValue();
             const float oscA = oscillator(levelA, phaseA + phaseOffsetA + phaseMod);
-            const float oscB = (shapeB == 5 ? owner.readCustomWave(1, levelB, phaseB + phaseOffsetB) : waveBank.read(shapeB, levelB, phaseB + phaseOffsetB));
-            const float oscC = (shapeC == 5 ? owner.readCustomWave(2, levelC, phaseC + phaseOffsetC) : waveBank.read(shapeC, levelC, phaseC + phaseOffsetC));
+            const float oscB = readShape(1,levelB,phaseB+phaseOffsetB);
+            const float oscC = readShape(2,levelC,phaseC+phaseOffsetC);
             const float sub = (float)std::sin(twoPi * phaseSub);
 
             // Preserve OSC_MIX as the A/B blend control. New per-oscillator
@@ -457,6 +464,7 @@ public:
                                      + oscillator(levelRight, phaseRight2 + offset) : 0.0f;
             const float pairR = wide ? oscillator(levelRight, phaseRight + offset)
                                      + oscillator(levelRight, phaseLeft2 + offset) : 0.0f;
+            for(auto& t:transitions)if(t.blend<1.f)t.advance();
             auto samples = lol::mixOscillators(oscA, oscB, oscC, gainA, gainB, gainC, width, pairL, pairR);
             const float noise = (noiseSource.nextFloat() * 2.0f - 1.0f) * noiseLevel
                               * 0.6f * juce::MathConstants<float>::sqrt2 * (1.0f + 1.5f * strike);
@@ -613,6 +621,8 @@ private:
         });
     }
 
+    using Transition=lolwave::Transition<LOLAudioProcessor::CustomBank>;
+    std::array<Transition,3> transitions;
     LOLAudioProcessor& owner;
     juce::AudioProcessorValueTreeState& parameters;
     std::atomic<float>& effectiveLfoRate;
@@ -1317,7 +1327,7 @@ juce::AudioProcessorEditor* LOLAudioProcessor::createEditor()
     return new LOLAudioProcessorEditor(*this);
 }
 
-void LOLAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
+juce::ValueTree LOLAudioProcessor::stateWithWaves()
 {
     auto state = parameters.copyState();
     for (int osc = 0; osc < 3; ++osc)
@@ -1327,7 +1337,12 @@ void LOLAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
         for (float v : wave) values.add(juce::String(v, 7));
         state.setProperty("customWave" + juce::String(osc), values.joinIntoString(","), nullptr);
     }
-    std::unique_ptr<juce::XmlElement> xml(state.createXml());
+    return state;
+}
+
+void LOLAudioProcessor::getStateInformation(juce::MemoryBlock& destination)
+{
+    std::unique_ptr<juce::XmlElement> xml(stateWithWaves().createXml());
     copyXmlToBinary(*xml, destination);
 }
 
@@ -1341,7 +1356,7 @@ void LOLAudioProcessor::setStateInformation(const void* data, int size)
             if (auto* trim = parameters.getParameter("MATCH_DB"))
                 trim->setValueNotifyingHost(trim->getDefaultValue());
         parameters.replaceState(juce::ValueTree::fromXml(*xml));
-        restoreCustomWaves();
+        restoreCustomWaves(parameters.state,false);
     }
 }
 
@@ -1384,16 +1399,19 @@ LOLAudioProcessor::CustomWave LOLAudioProcessor::getCustomWave(int osc) const
 void LOLAudioProcessor::setCustomWave(int osc, const CustomWave& wave)
 {
     if (osc < 0 || osc >= 3) return;
+    auto clean=wave;
+    lolwave::centre(clean);
+    if(auto* current=customBank(osc);current && current->source==clean)return;
     auto bank = std::make_unique<CustomBank>();
-    bank->source = wave;
+    bank->source = clean;
     // Fourier reconstruction with a separate harmonic limit for each pitch range.
     std::array<double, 129> re {}, im {};
     for (int k = 1; k < 128; ++k)
         for (int n = 0; n < customSize; ++n)
         {
             double a = twoPi * k * n / customSize;
-            re[(size_t)k] += wave[(size_t)n] * std::cos(a) * 2.0 / customSize;
-            im[(size_t)k] += wave[(size_t)n] * std::sin(a) * 2.0 / customSize;
+            re[(size_t)k] += clean[(size_t)n] * std::cos(a) * 2.0 / customSize;
+            im[(size_t)k] += clean[(size_t)n] * std::sin(a) * 2.0 / customSize;
         }
     for (size_t level = 0; level < harmonicLimits.size(); ++level)
     {
@@ -1410,6 +1428,13 @@ void LOLAudioProcessor::setCustomWave(int osc, const CustomWave& wave)
         }
         table[customSize] = table[0];
     }
+    // Bound Gibbs overshoot with one gain for all pitch bands. The
+    // stored editable cycle remains independent of playback band limits.
+    float peak=1.f;
+    for(const auto& level:bank->levels)
+        for(float value:level)peak=std::max(peak,std::abs(value));
+    if(peak>1.f)
+        for(auto& level:bank->levels)for(auto& value:level)value/=peak;
     auto* ptr = bank.get();
     customStorage.push_back(std::move(bank));
     customBanks[(size_t)osc].store(ptr, std::memory_order_release);
@@ -1417,7 +1442,11 @@ void LOLAudioProcessor::setCustomWave(int osc, const CustomWave& wave)
 
 float LOLAudioProcessor::readCustomWave(int osc, size_t level, double phase) const noexcept
 {
-    auto* bank = customBanks[(size_t)osc].load(std::memory_order_acquire);
+    return readBank(customBank(osc),level,phase);
+}
+
+float LOLAudioProcessor::readBank(const CustomBank* bank,size_t level,double phase) noexcept
+{
     if (!bank) return (float)std::sin(twoPi * phase);
     const auto& t = bank->levels[level];
     double x = (phase - std::floor(phase)) * customSize;
@@ -1425,11 +1454,13 @@ float LOLAudioProcessor::readCustomWave(int osc, size_t level, double phase) con
     return t[(size_t)i] + (t[(size_t)i + 1] - t[(size_t)i]) * (float)(x - i);
 }
 
-void LOLAudioProcessor::restoreCustomWaves()
+void LOLAudioProcessor::restoreCustomWaves(const juce::ValueTree& state,bool respectLocks)
 {
     for (int osc = 0; osc < 3; ++osc)
     {
-        auto str = parameters.state.getProperty("customWave" + juce::String(osc)).toString();
+        const char* ids[]={"SHAPE_A","SHAPE_B","SHAPE_C"};
+        if(respectLocks && isLocked(ids[osc]))continue;
+        auto str = state.getProperty("customWave" + juce::String(osc)).toString();
         auto values = juce::StringArray::fromTokens(str, ",", "");
         if (values.size() != customSize) continue;
         CustomWave wave {};

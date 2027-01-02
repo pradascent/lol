@@ -27,36 +27,38 @@ const char* const presetNames[] = {
     "Glass Drop", "Bubble Keys", "Neon Mallet", "Prism Pluck", "Soft Digital", "Arcade Drop",
     "Crystal Bells", "Candy Pluck" };
 static_assert(std::size(presetNames) == 81);
+void LOLAudioProcessorEditor::showPresetName(int id)
+{
+    shownPresetId=id;
+    for(const auto& item:presetItems)
+        if(item.id==id){presetTitle.setButtonText(item.name);return;}
+    presetTitle.setButtonText("Custom");
+}
+
 void LOLAudioProcessorEditor::markCustom()
 {
-    presetBox.setSelectedId(0, juce::dontSendNotification);
-    shownPresetId = 0;
+    showPresetName(0);
     audioProcessor.parameters.state.setProperty("presetIndex", -1, nullptr);
     audioProcessor.parameters.state.setProperty("userPreset", "", nullptr);
 }
 
 void LOLAudioProcessorEditor::refreshPresets()
 {
-    presetBox.clear(juce::dontSendNotification);
-    for (const auto& group : categories)
-    {
-        presetBox.addSectionHeading(group.name);
-        for (int index : group.presets)
-            presetBox.addItem(presetNames[index], index + 1);
-    }
+    presetItems.clear();
+    for(const auto& group:categories)
+        for(int index:group.presets)
+            presetItems.push_back({index+1,presetNames[index]});
 
     userPresets = presetFolder().findChildFiles(juce::File::findFiles, false, "*.lolpreset");
     userPresets.sort();
-    if (!userPresets.isEmpty())
-        presetBox.addSectionHeading(juce::String::fromUTF8("My Sounds"));
-    for (int i = 0; i < userPresets.size(); ++i)
-        presetBox.addItem(userPresets[i].getFileNameWithoutExtension(), 1000 + i);
-    shownPresetId = -1;
+    for(int i=0;i<userPresets.size();++i)
+        presetItems.push_back({1000+i,userPresets[i].getFileNameWithoutExtension()});
+    shownPresetId=-1;
 }
 
-void LOLAudioProcessorEditor::selectPreset()
+void LOLAudioProcessorEditor::selectPreset(int id)
 {
-    const int id = presetBox.getSelectedId();
+    if(waveEditor)toggleWaveEditor();
     if (id >= 1000 + userPresets.size()) return;
     if (id >= 1000)
     {
@@ -65,6 +67,8 @@ void LOLAudioProcessorEditor::selectPreset()
         if (xml != nullptr && xml->hasTagName(audioProcessor.parameters.state.getType()))
         {
             audioProcessor.clearMutateHistory();
+            audioProcessor.restoreCustomWaves(juce::ValueTree::fromXml(*xml),true);
+            graphKey=-1;
             // Applied value by value (not replaceState), so that locks and
             // unchanged parameters are not touched.
             batching = true;
@@ -84,7 +88,7 @@ void LOLAudioProcessorEditor::selectPreset()
             audioProcessor.parameters.state.setProperty("userPreset", file.getFileNameWithoutExtension(), nullptr);
         }
     }
-    else if (id > 0)
+    else if (id > 0 && id <= (int)std::size(presetNames))
     {
         audioProcessor.clearMutateHistory();
         batching = true;
@@ -94,6 +98,7 @@ void LOLAudioProcessorEditor::selectPreset()
         audioProcessor.parameters.state.setProperty("presetIndex", id - 1, nullptr);
         audioProcessor.parameters.state.setProperty("userPreset", "", nullptr);
     }
+    updateControls();
 }
 
 void LOLAudioProcessorEditor::savePreset()
@@ -104,6 +109,7 @@ void LOLAudioProcessorEditor::savePreset()
     saveWindow->addButton("Save", 1, juce::KeyPress(juce::KeyPress::returnKey));
     saveWindow->addButton("Cancel", 0, juce::KeyPress(juce::KeyPress::escapeKey));
     addAndMakeVisible(*saveWindow);
+    keepHostKeys(*saveWindow);
     saveWindow->centreAroundComponent(this, saveWindow->getWidth(), saveWindow->getHeight());
 
     juce::Component::SafePointer<LOLAudioProcessorEditor> safe(this);
@@ -119,13 +125,14 @@ void LOLAudioProcessorEditor::savePreset()
 
         // Never overwrites: an existing name gets a number added.
         const auto file = presetFolder().getNonexistentChildFile(name, ".lolpreset");
-        if (auto xml = safe->audioProcessor.parameters.copyState().createXml())
+        if (auto xml = safe->audioProcessor.stateWithWaves().createXml())
             if (xml->writeTo(file))
             {
                 safe->audioProcessor.parameters.state.setProperty("presetIndex", -1, nullptr);
                 safe->audioProcessor.parameters.state.setProperty("userPreset",
                     file.getFileNameWithoutExtension(), nullptr);
                 safe->refreshPresets();
+                safe->updateControls();
                 safe->rebuild();
             }
     }), false);

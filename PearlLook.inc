@@ -293,6 +293,12 @@ void PearlLook::drawButtonText(G& g,juce::TextButton& b,bool,bool down)
 {
     const auto id=b.getComponentID();
     if (id=="switch") return;
+    if(id=="presetTitle")
+    {
+        g.setColour(ink);g.setFont(font(23.f));
+        g.drawFittedText(b.getButtonText(),b.getLocalBounds().reduced(22,2).translated(0,down?2:0),J::centredLeft,1);
+        return;
+    }
     const bool osc=id=="osc", hero=id=="hero";
     const bool on=(!osc && b.getToggleState()) || id=="generate" || hero;
     auto size=hero?49.f:osc?25.f:std::clamp(b.getHeight()*.45f,16.f,26.f);
@@ -391,47 +397,38 @@ void PearlLook::drawRotarySlider(G& g,int,int,int,int,float pos,float start,floa
     text(g,s.getName()+(locked?" *":""),{0,0,w,top},big?30.f:23.f,locked?plum:ink);
     for(int i=9;i>=1;--i)
     {
-        g.setColour(C(0xff673659).withAlpha(.093f-.008f*i));
-        g.fillEllipse(disc.expanded(i*d*.011f).translated(d*.018f,d*(.045f+i*.0016f)));
+        g.setColour(C(0xff673659).withAlpha(.076f-.007f*i));
+        g.fillEllipse(disc.expanded(i*d*.009f).translated(d*.018f,d*(.045f+i*.0016f)));
     }
     gradient(g,disc,C(0xfffffdf7),C(0xffedcfd3),C(0xffac7179));
     g.fillEllipse(disc);
     g.setColour(C(0x8affdeb7));g.drawEllipse(disc,1.6f);
     g.setColour(C(0xfffff7e2));g.drawEllipse(disc.reduced(d*.023f),d*.021f);
-    const float a=start+pos*(end-start);
-    auto arc=[&](float angle,float thickness,C colour){
-        juce::Path p;
-        p.addCentredArc(x,y,radius*.91f,radius*.91f,0,start,angle,true);
-        line(g,p,thickness,colour);
-    };
-    const float stroke=big?8.2f:4.f;
-    arc(end,stroke*1.82f,C(0x47b78087));
-    arc(end,stroke+2,C(0xfffff9e3));
-    arc(end,stroke,C(0xffdbbaca));
-    arc(end,stroke*.56f,C(0xfff7e7e2));
-    if(pos>.001f)
-    {
-        arc(a,stroke*2.6f,violet.withAlpha(hover?.22f:.11f));
-        arc(a,stroke*1.33f,C(0xff5d009e)); arc(a,stroke,C(0xff9901ee));
-        arc(a,stroke*.39f,C(0xffffcbff));
-    }
-    auto face=disc.reduced(.078f*d+(down?1.5f:0.f));
-    g.setColour(C(0x73683260));g.fillEllipse(face.translated(0,.033f*d));
+    // The pearl stays still. Only the recessed gold bezel and its stone
+    // rotate, in the same angular range as the slider's normalised value.
+    const auto face=disc.reduced(.014f*d+(down?1.f:0.f));
     {
         G::ScopedSaveState save(g);
         juce::Path circle;circle.addEllipse(face);g.reduceClipRegion(circle);
-        g.setColour(C(0xffffefdc));g.fillEllipse(face);
         inlay(g,materials().cap,face,1.f);
+        if(hover)halo(g,{x-.39f*d,y-.46f*d,.66f*d,.38f*d},white.withAlpha(.22f));
     }
-    juce::Path pointer;
-    pointer.startNewSubPath(x+std::sin(a)*radius*.22f,y-std::cos(a)*radius*.22f);
-    pointer.lineTo(x+std::sin(a)*radius*.70f,y-std::cos(a)*radius*.70f);
-    auto shadow=pointer;
-    shadow.applyTransform(juce::AffineTransform::translation(1,2.4f));
-    line(g,shadow,big?9.f:4.2f,C(0x48500078));
-    line(g,pointer,big?8.5f:4.7f,C(0xe6fff6ee));
-    line(g,pointer,big?6.1f:3.2f,C(0xff5c00a7));
-    line(g,pointer,big?3.5f:1.75f,C(0xff9f0bec));
+    {
+        G::ScopedSaveState save(g);
+        const float angle=start+pos*(end-start);
+        g.addTransform(juce::AffineTransform::rotation(angle,x,y));
+        const float width=std::max(4.4f,.038f*d),length=std::max(9.f,.105f*d);
+        R socket(x-width*.5f,y-radius*.86f-length*.5f,width,length);
+        g.setColour(C(0x75662544));g.fillRoundedRectangle(socket.expanded(.65f),width*.5f+.65f);
+        gradient(g,socket,C(0xfffff8db),C(0xffcd9052),C(0xffffe8b3));
+        g.fillRoundedRectangle(socket,width*.5f);
+        const auto recess=socket.reduced(width*.17f,width*.21f);
+        g.setColour(C(0xff3f1735));g.fillRoundedRectangle(recess,recess.getWidth()*.5f);
+        const auto gem=recess.reduced(width*.074f,width*.114f);
+        gradient(g,gem,C(0xff391547),C(0xff782e80),C(0xff3f164d));
+        g.fillRoundedRectangle(gem,gem.getWidth()*.5f);
+        g.setColour(C(0x88f8bef2));g.fillEllipse(gem.getX()+width*.09f,gem.getY()+width*.1f,width*.18f,width*.31f);
+    }
     const float bw=std::min(w-7,big?146.f:111.f);
     R read(x-bw*.5f,h-bottom+2,bw,bottom-7);
     capsule(g,read,false,hover,false);

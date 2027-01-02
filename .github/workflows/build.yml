@@ -12,6 +12,7 @@ on:
       - codex/canvas-hd-1152
       - codex/canvas-hd-impasto
       - codex/canvas-hd-materials
+      - codex/canvas-hd-wave
 
 jobs:
   build:
