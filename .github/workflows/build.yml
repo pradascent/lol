@@ -14,6 +14,7 @@ on:
       - codex/canvas-hd-materials
       - codex/canvas-hd-wave
       - codex/canvas-hd-gradient
+      - codex/canvas-hd-voice-control
 
 jobs:
   build:

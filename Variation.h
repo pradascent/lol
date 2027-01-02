@@ -179,6 +179,7 @@ struct Designer
         }
         for (auto& [id,v] : p)
         {
+            if (id.find("REV_")==0 || id.find("ENV_")==0 || id.find("UNI_")==0 || id.find("DRIFT")==0) continue;
             if (id=="CUTOFF") v=std::clamp(v,180.f,17500.f);
             else if (id=="FM_RATIO") v=std::clamp(v,.5f,12.f);
             else if (id=="LFO_RATE" || id=="LFO2_RATE") v=std::clamp(v,.1f,12.f);

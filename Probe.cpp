@@ -60,6 +60,16 @@ int runPearlChecks()
                 const float density=percent*.01f;
                 auto image=editor.createComponentSnapshot(editor.getLocalBounds(),true,density);
                 check(image.getWidth()==1152*percent/100 && image.getHeight()==648*percent/100,"DPI");
+                if(page==0)
+                {
+                    const auto panel=editor.timbrePanel(), header=editor.timbreHeader(), edit=editor.edit.getBounds();
+                    const auto scale=juce::AffineTransform::scale(image.getWidth()/1672.f,image.getHeight()/941.f);
+                    const auto row=header.toFloat().transformedBy(scale).toNearestInt();
+                    const auto key=edit.toFloat().transformedBy(scale).toNearestInt();
+                    check(panel.contains(header) && header.contains(edit) &&
+                          row.getCentreY()==key.getCentreY() && row.getY()==key.getY() &&
+                          header.getX()-panel.getX()==panel.getRight()-edit.getRight(),"Timbre alignment");
+                }
                 if(percent==100)
                 {
                     // Compare the five live tab faces at the same 1152x648 scale.
@@ -201,6 +211,52 @@ int runPearlChecks()
         editor.showPage(0);
         check((int)source.parameters.state.getProperty("presetIndex")==1 &&
               editor.shownPresetId==0,"legacy patch restored without a factory row");
+        // Simulate #107 project data, with no new keys, loaded over a live patch.
+        check(source.getParameters().size()==96,"69 original parameters plus 27 appended");
+        auto oldProject=source.stateWithWaves();
+        for(int i=oldProject.getNumChildren(); --i>=0;)
+        {
+            const auto key=oldProject.getChild(i).getProperty("id").toString();
+            if(key.startsWith("ENV_") || key.startsWith("DRIFT_") || key.startsWith("UNI_") || key.startsWith("REV_"))
+                oldProject.removeChild(i,nullptr);
+        }
+        juce::MemoryBlock legacy;
+        if(auto xml=oldProject.createXml())juce::AudioProcessor::copyXmlToBinary(*xml,legacy);
+        editor.init.onClick();
+        editor.setParameter("DRIFT_A",5);
+        editor.setParameter("REV_PREDELAY",120);
+        editor.setParameter("UNI_DETUNE",14);
+        editor.setParameter("RELEASE",.02f);
+        for(size_t bank=1;bank<=3;++bank)
+        {
+            editor.envelopeTabs[bank].onClick();
+            editor.envelopeLink.onClick();
+            const auto& ids=lol::envelopeIds[bank];
+            check(editor.envelopeGraph.envelopeBank==bank && editor.envelopeDials[3]->id==ids[3],"local ADSR");
+            editor.envelopeDials[3]->dial.setValue(.45,juce::sendNotificationSync);
+            check(std::abs(editor.raw(ids[3])-.45f)<.002f && editor.raw("RELEASE")<.03f,"independent release");
+        }
+        editor.envelopeTabs[0].onClick();
+        source.prepareToPlay(48000,128);
+        notes.addEvent(juce::MidiMessage::noteOn(1,60,.75f),0);
+        advance(35);
+        check(block.getMagnitude(0,128)>.001f,"local attack starts");
+        notes.addEvent(juce::MidiMessage::noteOff(1,60),0);
+        advance(50);
+        check(held() && block.getMagnitude(0,128)>.001f,"local release survives Main");
+        advance(150);
+        check(!held(),"local note released");
+        source.releaseResources();
+        juce::MemoryBlock detailed;
+        source.getStateInformation(detailed);
+        source.setStateInformation(legacy.getData(),(int)legacy.getSize());
+        check(editor.raw("DRIFT_A")==0 && editor.raw("UNI_DETUNE")<0 && editor.raw("REV_PREDELAY")==0 &&
+              editor.raw("ENV_A_ON")==0 && editor.raw("ENV_B_ON")==0 && editor.raw("ENV_C_ON")==0,"legacy defaults");
+        source.setStateInformation(detailed.getData(),(int)detailed.getSize());
+        check(editor.raw("ENV_C_ON")==1 && std::abs(editor.raw("ENV_B_RELEASE")-.45f)<.002f &&
+              std::abs(editor.raw("DRIFT_A")-5.f)<.02f && editor.raw("REV_PREDELAY")>119.f,"detail state restored");
+        source.setStateInformation(initialState.getData(),(int)initialState.getSize());
+        editor.updateControls();
         // Exercise the visible controls without writing to the user's folder.
         for(auto& knob:editor.knobs)
         {

@@ -105,6 +105,7 @@ public:
     LOLVoice(LOLAudioProcessor& ownerIn)
         : owner(ownerIn), parameters(ownerIn.parameters), effectiveLfoRate(ownerIn.effectiveLfoRate)
     {
+        for (size_t i=0; i<layers.size(); ++i) layers[i].bind(parameters,i);
     }
 
     bool canPlaySound(juce::SynthesiserSound* sound) override
@@ -120,6 +121,11 @@ public:
         if (sampleRate > 0.0)
         {
             envelope.setSampleRate(sampleRate);
+            for (auto& layer : layers) layer.prepare(sampleRate);
+            for (auto& depth : driftDepth) depth.reset(sampleRate,.03);
+            stereoWidth.reset(sampleRate,.02);
+            outerRatio.reset(sampleRate,.025);
+            innerRatio.reset(sampleRate,.025);
             pluck.prepare(sampleRate);
             smoothPluck.reset(sampleRate, 0.004);
             declickDecay = (float)std::exp(-1.0 / (0.003 * sampleRate));
@@ -181,6 +187,10 @@ public:
                                              + (1.0f - load("UNISON")) * 0.8f * load("MACRO_WIDTH"));
         updateEnvelope();
         envelope.noteOn();
+        drift[0].start(phaseLeft);
+        drift[1].start(phaseRight);
+        drift[2].start(phaseLeft2);
+        updateDetails(true,smoothUnison.getCurrentValue());
         releasing = false;
     }
 
@@ -190,6 +200,7 @@ public:
         {
             updateEnvelope();
             envelope.noteOff();
+            for (auto& layer : layers) layer.release();
             releasing = true;
         }
         else
@@ -238,6 +249,24 @@ public:
         if (!isVoiceActive())
             return;
 
+        const float base = load("UNISON");
+        const float unison = base + (1.0f - base) * 0.8f * load("MACRO_WIDTH");
+        updateDetails(false,unison);
+        // Select once per block. The ordinary path compiles without local
+        // envelopes, drift, extra stereo mixing or audio-rate tuning.
+        const bool extra = usingLayers || stereoWidth.isSmoothing() || stereoWidth.getCurrentValue()!=1.f
+                           || outerRatio.isSmoothing() || innerRatio.isSmoothing()
+                           || std::any_of(driftDepth.begin(),driftDepth.end(),[](const auto& depth){
+                                  return depth.getCurrentValue()>0.f || depth.isSmoothing();
+                              });
+        if (extra) renderVoice<true>(left,right,startSample,numSamples,sampleRate,unison);
+        else       renderVoice<false>(left,right,startSample,numSamples,sampleRate,unison);
+    }
+
+private:
+    template<bool extra>
+    void renderVoice(float* left,float* right,int startSample,int numSamples,double sampleRate,float unison)
+    {
         const int shapeA = (int)parameters.getRawParameterValue("SHAPE_A")->load();
         const int shapeB = (int)parameters.getRawParameterValue("SHAPE_B")->load();
         const int shapeC = (int)parameters.getRawParameterValue("SHAPE_C")->load();
@@ -277,8 +306,6 @@ public:
         auto levelB = WaveBank::levelFor(incrementB);
         auto levelC = WaveBank::levelFor(incrementC);
 
-        const float unisonBase = load("UNISON");
-        const float unison = unisonBase + (1.0f - unisonBase) * 0.8f * load("MACRO_WIDTH");
         const float wobble = load("MACRO_WOBBLE");
         const double wobbleIncrement = owner.wobbleRate.load(std::memory_order_relaxed) / sampleRate;
         const float filterEnvAmount = parameters.getRawParameterValue("FENV")->load();
@@ -302,12 +329,17 @@ public:
         const int lfo2Target = (int)load("LFO2_TARGET");   // pitch, volume, fold, mix
         const double lfo2Increment = owner.effectiveLfo2Rate.load(std::memory_order_relaxed) / sampleRate;
 
-        const double spread = std::pow(2.0, (unison * 18.0) / 1200.0);
-        const double incrementLeft = incrementA / spread;
-        const double incrementRight = incrementA * spread;
-        auto levelRight = WaveBank::levelFor(incrementRight);
+        const bool drifting = extra && std::any_of(driftDepth.begin(),driftDepth.end(),[](const auto& depth){
+            return depth.getCurrentValue()>0.f || depth.isSmoothing();
+        });
+        const float driftStep = drifting ? (float)(load("DRIFT_RATE") / sampleRate) : 0.f;
+        const bool tuning = extra && (outerRatio.isSmoothing() || innerRatio.isSmoothing());
+        const double fixedLeft = incrementA / outerRatio.getCurrentValue();
+        const double fixedRight = incrementA * outerRatio.getCurrentValue();
+        const double fixedInnerLeft = incrementA / innerRatio.getCurrentValue();
+        const double fixedInnerRight = incrementA * innerRatio.getCurrentValue();
+        auto levelRight = WaveBank::levelFor(incrementA);
         const double lfoIncrement = lfoRate / sampleRate;
-        const double narrow = std::sqrt(spread);
 
         const float sampleLevel = 0.0f;   // added sounds are switched off
         const float synthLevel = 1.0f;
@@ -370,17 +402,62 @@ public:
         const bool steep = load("SLOPE") > 0.5f;
         float b1 = 0.0f, b2 = 0.0f, b3 = 0.0f;
 
+        // A muted oscillator's long release must not keep an otherwise
+        // silent voice alive. Include both ends of in-flight gain ramps.
+        bool tracksA=true, tracksB=true, tracksC=true;
+        if (extra && usingLayers)
+        {
+            auto open=[](auto& v){ return v.getCurrentValue()>0 || v.getTargetValue()>0; };
+            const bool movingMix = lfo2Target==3 && open(smoothLfo2);
+            tracksA = open(smoothOscALevel) && (super>0 || movingMix ||
+                      smoothMix.getCurrentValue()<1 || smoothMix.getTargetValue()<1);
+            tracksB = open(smoothOscBLevel) && (movingMix || open(smoothMix));
+            tracksC = open(smoothOscCLevel);
+        }
+
         for (int i = 0; i < numSamples; ++i)
         {
-            const float env = envelope.getNextSample();
-
-            if (releasing && (env < 0.000015f || !envelope.isActive()))
+            const float mainEnv = envelope.getNextSample();
+            float env = mainEnv;
+            std::array<float,3> levels {1.f,1.f,1.f};
+            float bed = 1.f;
+            if (extra && usingLayers)
+            {
+                // Factor the largest envelope back out after the filter. This
+                // leaves the original gain normalisation independent of ADSR.
+                for (size_t n=0; n<layers.size(); ++n)
+                    levels[n] = layers[n].tick(mainEnv);
+                env = std::max({tracksA ? levels[0] : 0.f, tracksB ? levels[1] : 0.f,
+                                tracksC ? levels[2] : 0.f, subLevel>0 || noiseLevel>0 ? mainEnv : 0.f});
+                const float inv = 1.f / std::max(1.e-12f,env);
+                for (auto& level : levels) level *= inv;
+                bed = mainEnv * inv;
+            }
+            if (releasing && (env < .000015f || ((!extra || !usingLayers) && !envelope.isActive())))
             {
                 lastSample = {};
                 clearCurrentNote();
                 break;
             }
 
+            double driftA=1., driftB=1., driftC=1.;
+            if (drifting)
+            {
+                driftA = drift[0].tick(driftStep,driftDepth[0].getNextValue());
+                driftB = drift[1].tick(driftStep,driftDepth[1].getNextValue());
+                driftC = drift[2].tick(driftStep,driftDepth[2].getNextValue());
+            }
+            double incrementLeft=fixedLeft, incrementRight=fixedRight;
+            double innerLeft=fixedInnerLeft, innerRight=fixedInnerRight;
+            if (tuning)
+            {
+                const double outer=outerRatio.getNextValue(), inner=innerRatio.getNextValue();
+                incrementLeft=incrementA/outer;
+                incrementRight=incrementA*outer;
+                innerLeft=incrementA/inner;
+                innerRight=incrementA*inner;
+            }
+            const float stereo = extra ? stereoWidth.getNextValue() : 1.f;
             const float cutoff = smoothCutoff.getNextValue();
             const float resonance = smoothResonance.getNextValue();
             const float drive = smoothDrive.getNextValue();
@@ -428,11 +505,11 @@ public:
                 pitch = std::pow(2.0, 3.0 * pitchAmount * pitchEnv + strike * 0.10);
                 if (lfo2Target == 0)
                     pitch *= std::pow(2.0, 2.0 * lfo2Depth * lfo2 / 12.0);   // up to 2 semitones
-                levelSuper = WaveBank::levelFor(superStep[3] * pitch);
-                levelA = WaveBank::levelFor(incrementA * pitch);
-                levelB = WaveBank::levelFor(incrementB * pitch);
-                levelC = WaveBank::levelFor(incrementC * pitch);
-                levelRight = WaveBank::levelFor(incrementRight * pitch);
+                levelSuper = WaveBank::levelFor(superStep[3] * pitch * driftA);
+                levelA = WaveBank::levelFor(incrementA * pitch * driftA);
+                levelB = WaveBank::levelFor(incrementB * pitch * driftB);
+                levelC = WaveBank::levelFor(incrementC * pitch * driftC);
+                levelRight = WaveBank::levelFor(incrementRight * pitch * driftA);
             }
 
             // FM is deliberately subtle at low settings. It is not always-on.
@@ -465,17 +542,20 @@ public:
             const float pairR = wide ? oscillator(levelRight, phaseRight + offset)
                                      + oscillator(levelRight, phaseLeft2 + offset) : 0.0f;
             for(auto& t:transitions)if(t.blend<1.f)t.advance();
-            auto samples = lol::mixOscillators(oscA, oscB, oscC, gainA, gainB, gainC, width, pairL, pairR);
+            const float cross = extra ? .5f * (1.f - stereo) * (pairR - pairL) : 0.f;
+            auto samples = lol::mixOscillators(oscA*levels[0], oscB*levels[1], oscC*levels[2],
+                                               gainA, gainB, gainC, width,
+                                               (pairL+cross)*levels[0], (pairR-cross)*levels[0]);
             const float noise = (noiseSource.nextFloat() * 2.0f - 1.0f) * noiseLevel
                               * 0.6f * juce::MathConstants<float>::sqrt2 * (1.0f + 1.5f * strike);
             for (auto& channel : samples)
-                channel += sub * subLevel * 0.22f + noise;
+                channel += (sub * subLevel * 0.22f + noise) * bed;
 
             if (super > 0.0f)
                 for (size_t v = 0; v < 4; ++v)
                 {
-                    samples[v % 2] += (float)waveBank.read(1, levelSuper, superPhase[v]) * 0.37f * super * levelAUser;
-                    superPhase[v] += superStep[v] * pitch;
+                    samples[v % 2] += (float)waveBank.read(1, levelSuper, superPhase[v]) * 0.37f * super * levelAUser * levels[0];
+                    superPhase[v] += superStep[v] * pitch * driftA;
                     superPhase[v] -= std::floor(superPhase[v]);
                 }
 
@@ -585,20 +665,20 @@ public:
             wobblePhase -= std::floor(wobblePhase);
             lfo2Phase += lfo2Increment;
             lfo2Phase -= std::floor(lfo2Phase);
-            phaseLeft += incrementLeft * pitch;
-            phaseRight += incrementRight * pitch;
-            phaseLeft2 += incrementA / narrow * pitch;
-            phaseRight2 += incrementA * narrow * pitch;
+            phaseLeft += incrementLeft * pitch * driftA;
+            phaseRight += incrementRight * pitch * driftA;
+            phaseLeft2 += innerLeft * pitch * driftA;
+            phaseRight2 += innerRight * pitch * driftA;
             phaseLeft2 -= std::floor(phaseLeft2);
             phaseRight2 -= std::floor(phaseRight2);
             phaseLeft -= std::floor(phaseLeft);
             phaseRight -= std::floor(phaseRight);
 
-            phaseFm += incrementA * fmRatio * pitch;
+            phaseFm += incrementA * fmRatio * pitch * driftA;
             phaseFm -= std::floor(phaseFm);
-            phaseA += incrementA * pitch;
-            phaseB += incrementB * pitch;
-            phaseC += incrementC * pitch;
+            phaseA += incrementA * pitch * driftA;
+            phaseB += incrementB * pitch * driftB;
+            phaseC += incrementC * pitch * driftC;
             phaseSub += incrementSub * pitch;
 
             phaseA -= std::floor(phaseA);
@@ -608,8 +688,43 @@ public:
         }
     }
 
-private:
     float load(const char* id) const { return parameters.getRawParameterValue(id)->load(); }
+
+    void updateDetails(bool start,float amount)
+    {
+        if (start || !releasing)
+        {
+            usingLayers = false;
+            for (auto& layer : layers)
+                usingLayers |= layer.update(start);
+        }
+        const float detune = load("UNI_DETUNE");
+        const double cents = detune < 0.f ? amount*18.0 : (double)detune;
+        const double outer = std::pow(2.0,cents/1200.0);
+        const float distribution = load("UNI_SPREAD");
+        const double inner = distribution == .5f ? std::sqrt(outer)
+                            : std::pow(2.0,cents*(1.0-distribution)/1200.0);
+        auto set = [start](auto& smoothed, auto value)
+        {
+            if (start) smoothed.setCurrentAndTargetValue(value);
+            else smoothed.setTargetValue(value);
+        };
+        set(driftDepth[0],load("DRIFT_A"));
+        set(driftDepth[1],load("DRIFT_B"));
+        set(driftDepth[2],load("DRIFT_C"));
+        set(stereoWidth,load("UNI_STEREO"));
+        if (detune<0.f && distribution==.5f)
+        {
+            // Preserve #107 block timing when automating Unison or Width.
+            outerRatio.setCurrentAndTargetValue(outer);
+            innerRatio.setCurrentAndTargetValue(inner);
+        }
+        else
+        {
+            set(outerRatio,outer);
+            set(innerRatio,inner);
+        }
+    }
 
     void updateEnvelope()
     {
@@ -638,6 +753,12 @@ private:
     std::array<float, 2> filter2IC1 {}, filter2IC2 {};
     std::array<float, 2> formIC1 {}, formIC2 {};
     juce::ADSR envelope;
+    std::array<lol::LayerEnvelope,3> layers;
+    std::array<lol::Drift,3> drift;
+    bool usingLayers = false;
+    std::array<juce::SmoothedValue<float>,3> driftDepth;
+    juce::SmoothedValue<float> stereoWidth;
+    juce::SmoothedValue<double> outerRatio, innerRatio;
     double frequency = 110.0;
     double bend = 1.0;
     double phaseA = 0.0, phaseB = 0.0, phaseC = 0.0, phaseSub = 0.0;
@@ -774,6 +895,21 @@ juce::AudioProcessorValueTreeState::ParameterLayout LOLAudioProcessor::createPar
 
     // Append only. Existing host automation and preset parameter IDs remain stable.
     layout.push_back(std::make_unique<Float>("MATCH_DB", "Level Match", -12.0f, 9.0f, 0.0f));
+    // Append after the 69 original host parameters. Missing keys in old
+    // presets always select the linked envelopes and original unison curve.
+    for (const auto& spec : lol::details)
+        layout.push_back(std::make_unique<Float>(spec.id, spec.name,
+            juce::NormalisableRange<float>(spec.low,spec.high,spec.step,spec.skew),spec.initial));
+    for (size_t i=0; i<3; ++i)
+    {
+        const juce::String prefix = i==0 ? "OSC A " : i==1 ? "OSC B " : "OSC C ";
+        layout.push_back(std::make_unique<juce::AudioParameterBool>(lol::localIds[i],prefix+"Local ADSR",false));
+        const auto& ids = lol::envelopeIds[i+1];
+        layout.push_back(std::make_unique<Float>(ids[0],prefix+"Attack",juce::NormalisableRange<float>(.001f,2.f,.001f,.35f),.003f));
+        layout.push_back(std::make_unique<Float>(ids[1],prefix+"Decay",juce::NormalisableRange<float>(.01f,3.f,.001f,.35f),.55f));
+        layout.push_back(std::make_unique<Float>(ids[2],prefix+"Sustain",0.f,1.f,.08f));
+        layout.push_back(std::make_unique<Float>(ids[3],prefix+"Release",juce::NormalisableRange<float>(.01f,8.f,.001f,.35f),.38f));
+    }
     return { layout.begin(), layout.end() };
 }
 
@@ -811,9 +947,7 @@ void LOLAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     ottAllpass.setType(Type::allpass); ottAllpass.setCutoffFrequency(2500.0f);
     ottWasOn = false;
 
-    reverb.prepare({ sampleRate,
-                     (juce::uint32)juce::jmax(1, samplesPerBlock),
-                     (juce::uint32)juce::jmax(1, getTotalNumOutputChannels()) });
+    reverb.prepare(sampleRate,roomSettings(0.f));
     chorus.prepare({ sampleRate,
                      (juce::uint32)juce::jmax(1, samplesPerBlock),
                      (juce::uint32)juce::jmax(1, getTotalNumOutputChannels()) });
@@ -830,14 +964,12 @@ void LOLAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
     delaySend.setCurrentAndTargetValue(parameters.getRawParameterValue("DELAY")->load());
     delayTime.reset(sampleRate, 0.1);
     delayTime.setCurrentAndTargetValue((float)(sampleRate * 0.375));
+}
 
-    reverbParams.roomSize = 0.48f;
-    reverbParams.damping = 0.62f;
-    reverbParams.wetLevel = 0.18f;
-    reverbParams.dryLevel = 0.82f;
-    reverbParams.width = 0.85f;
-    reverbParams.freezeMode = 0.0f;
-    reverb.setParameters(reverbParams);
+lol::SpaceTail::Settings LOLAudioProcessor::roomSettings(float wet) const
+{
+    auto get = [this](const char* id) { return parameters.getRawParameterValue(id)->load(); };
+    return {wet,get("REV_SIZE"),get("REV_DECAY"),get("REV_PREDELAY"),get("REV_LOW_CUT"),get("REV_HIGH_CUT")};
 }
 
 void LOLAudioProcessor::releaseResources()
@@ -945,13 +1077,7 @@ void LOLAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     // Always processed: bypassing at zero mix changed the dry level by about
     // 6 dB and left an old tail frozen inside the reverb.
     const float wet = added(parameters.getRawParameterValue("REVERB")->load(), 0.6f * space);
-    reverbParams.wetLevel = wet * 0.32f;
-    reverbParams.dryLevel = 1.0f - wet * 0.18f;
-    reverb.setParameters(reverbParams);
-
-    juce::dsp::AudioBlock<float> audioBlock(buffer);
-    juce::dsp::ProcessContextReplacing<float> context(audioBlock);
-    reverb.process(context);
+    reverb.process(buffer,roomSettings(wet));
 
     processOtt(buffer, parameters.getRawParameterValue("OTT")->load());
 
@@ -1355,7 +1481,22 @@ void LOLAudioProcessor::setStateInformation(const void* data, int size)
         if (xml->getChildByAttribute("id", "MATCH_DB") == nullptr)
             if (auto* trim = parameters.getParameter("MATCH_DB"))
                 trim->setValueNotifyingHost(trim->getDefaultValue());
-        parameters.replaceState(juce::ValueTree::fromXml(*xml));
+        // replaceState may otherwise retain values from the previously
+        // loaded project when a host reuses the processor.
+        auto restored = juce::ValueTree::fromXml(*xml);
+        for (auto* base : getParameters())
+            if (auto* p = dynamic_cast<juce::RangedAudioParameter*>(base))
+            {
+                const auto id = p->getParameterID();
+                if (!id.startsWith("ENV_") && !id.startsWith("UNI_") &&
+                    !id.startsWith("REV_") && !id.startsWith("DRIFT")) continue;
+                if (restored.getChildWithProperty("id",id).isValid()) continue;
+                juce::ValueTree entry("PARAM");
+                entry.setProperty("id",id,nullptr);
+                entry.setProperty("value",p->convertFrom0to1(p->getDefaultValue()),nullptr);
+                restored.addChild(entry,-1,nullptr);
+            }
+        parameters.replaceState(restored);
         restoreCustomWaves(parameters.state,false);
     }
 }

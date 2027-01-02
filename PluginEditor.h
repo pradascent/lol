@@ -45,6 +45,7 @@ public:
     LOLGraph(LOLAudioProcessor&, Type);
     std::function<void()> onEdit;
     void animate(float rms,float dt);
+    size_t envelopeBank=0;
     void paint(juce::Graphics&) override;
     void mouseDown(const juce::MouseEvent&) override;
     void mouseDrag(const juce::MouseEvent&) override;
@@ -80,6 +81,10 @@ private:
     using Button = juce::TextButton;
     using Box = juce::ComboBox;
     using Rect = juce::Rectangle<int>;
+    // Both header items use the same inset and optical centre in canvas units.
+    static Rect timbrePanel() { return {388,94,711,530}; }
+    static Rect timbreHeader() { return timbrePanel().reduced(66,29).withHeight(46); }
+    static Rect timbreEditBounds() { return timbreHeader().withWidth(146).withRightX(timbreHeader().getRight()); }
     struct Knob
     {
         PearlKnob dial;
@@ -117,6 +122,13 @@ private:
     std::array<Button,3> enables;
     std::array<float,3> previousLevels {1.f,1.f,.26f};
     std::array<Button,5> tabs,filters;
+    std::array<Knob*,4> envelopeDials {};
+    std::array<Button,4> envelopeTabs;
+    Button envelopeLink;
+    size_t selectedEnvelope=0;
+    void bindDial(Knob&,const char*);
+    void updateEnvelopeBank();
+    void toggleLocalEnvelope();
     struct PresetItem { int id; juce::String name; };
     std::vector<PresetItem> presetItems;
     Button presetTitle;

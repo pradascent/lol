@@ -405,7 +405,14 @@ void PearlLook::drawRotarySlider(G& g,int,int,int,int,float pos,float start,floa
     R disc(x-radius,y-radius,d,d);
     const bool hover=s.isMouseOverOrDragging(), down=s.isMouseButtonDown();
     const bool locked=(bool)s.getProperties()["locked"];
-    text(g,s.getName()+(locked?" *":""),{0,0,w,top},big?30.f:23.f,locked?plum:ink);
+    const auto caption=s.getName()+(locked?" *":"");
+    if (w<=144.f && h>150.f)
+    {
+        g.setColour(locked?plum:ink);
+        g.setFont(font(23.f));
+        g.drawFittedText(caption,1,0,(int)w-2,(int)top,J::centred,1);
+    }
+    else text(g,caption,{0,0,w,top},big?30.f:23.f,locked?plum:ink);
     for(int i=9;i>=1;--i)
     {
         g.setColour(C(0xff673659).withAlpha(.076f-.007f*i));

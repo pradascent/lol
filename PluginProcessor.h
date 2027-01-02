@@ -2,6 +2,8 @@
 #include <JuceHeader.h>
 #include <array>
 #include "WaveTools.h"
+#include "VoiceDetail.h"
+#include "SpaceTail.h"
 #include <atomic>
 #include <vector>
 #include <functional>
@@ -30,7 +32,7 @@ public:
     bool acceptsMidi() const override { return true; }
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
-    double getTailLengthSeconds() const override { return 11.0; } // up to 8 s release plus reverb
+    double getTailLengthSeconds() const override { return 17.0; } // release, pre-delay and longest room tail
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -99,8 +101,8 @@ private:
     std::vector<std::shared_ptr<const LOLSample>> retiredSamples;
 
     juce::Synthesiser synth;
-    juce::dsp::Reverb reverb;
-    juce::dsp::Reverb::Parameters reverbParams;
+    lol::SpaceTail reverb;
+    lol::SpaceTail::Settings roomSettings(float wet) const;
     juce::dsp::Chorus<float> chorus;
     std::array<std::vector<float>, 2> delayLines;
     size_t delayPosition = 0;

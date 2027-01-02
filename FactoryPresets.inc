@@ -193,6 +193,15 @@ void LOLAudioProcessorEditor::resetOscillators()
 void LOLAudioProcessorEditor::loadPreset(int presetIndex)
 {
     resetOscillators();
+    // Legacy internal IDs can still be restored without adding browser rows.
+    for(const auto& item:lol::details)setParameter(item.id,item.initial);
+    for(size_t i=0;i<3;++i)
+    {
+        setParameter(lol::localIds[i],0.f);
+        for(auto* id:lol::envelopeIds[i+1])
+            if(auto* p=audioProcessor.parameters.getParameter(id))
+                setParameter(id,p->convertFrom0to1(p->getDefaultValue()));
+    }
     setParameter("MATCH_DB",0);
     setParameter("LFO2_DEPTH", 0.0f);
     setParameter("LFO2_TARGET", 0.0f);

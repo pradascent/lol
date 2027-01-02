@@ -36,19 +36,20 @@ std::array<juce::Point<float>, 4> LOLGraph::envelopePoints() const
 {
     const float w = (float)getWidth() - 24.0f, h = (float)getHeight() - 24.0f;
     // Reserve room for the four drag handles even at the shortest times.
-    const float attack = 12.f + w*(.05f+.18f*get("ATTACK"));
-    const float decay = attack + w*(.08f+.245f*get("DECAY"));
+    const float attack = 12.f + w*(.05f+.18f*get(lol::envelopeIds[envelopeBank][0]));
+    const float decay = attack + w*(.08f+.245f*get(lol::envelopeIds[envelopeBank][1]));
     const float hold = 12.f + w*.60f;
-    const float level = 12.0f + (1.0f - get("SUSTAIN")) * h;
+    const float level = 12.0f + (1.0f - get(lol::envelopeIds[envelopeBank][2])) * h;
     return { { { attack, 12.0f }, { decay, level }, { hold, level },
-               { hold + w*(.16f+.24f*get("RELEASE")), 12.0f + h } } };
+               { hold + w*(.16f+.24f*get(lol::envelopeIds[envelopeBank][3])), 12.0f + h } } };
 }
 
 std::vector<const char*> LOLGraph::parameterIDs() const
 {
     if (type == Type::timbre) return { "OSC_MIX", "MOVEMENT" };
     if (type == Type::filter) return { "CUTOFF", "RESONANCE", "FILTER_TYPE" };
-    return { "ATTACK", "DECAY", "SUSTAIN", "RELEASE" };
+    const auto& ids = lol::envelopeIds[envelopeBank];
+    return { ids[0], ids[1], ids[2], ids[3] };
 }
 
 void LOLGraph::mouseDown(const juce::MouseEvent& event)
@@ -100,11 +101,11 @@ void LOLGraph::mouseDrag(const juce::MouseEvent& event)
     else
     {
         const auto p = envelopePoints();
-        if (dragged == 0)      set("ATTACK", (x-.05f)/.18f);
-        else if (dragged == 1) { set("DECAY", ((event.position.x-p[0].x)/area.getWidth()-.08f)/.245f);
-                                 set("SUSTAIN", y); }
-        else if (dragged == 2) set("SUSTAIN", y);
-        else                   set("RELEASE", (x-.76f)/.24f);
+        if (dragged == 0)      set(lol::envelopeIds[envelopeBank][0], (x-.05f)/.18f);
+        else if (dragged == 1) { set(lol::envelopeIds[envelopeBank][1], ((event.position.x-p[0].x)/area.getWidth()-.08f)/.245f);
+                                 set(lol::envelopeIds[envelopeBank][2], y); }
+        else if (dragged == 2) set(lol::envelopeIds[envelopeBank][2], y);
+        else                   set(lol::envelopeIds[envelopeBank][3], (x-.76f)/.24f);
     }
 
     if (onEdit) onEdit();
@@ -235,11 +236,11 @@ void LOLAudioProcessorEditor::toggleWaveEditor()
         waveEditor->applied=[this]{graphKey=-1;markCustom();};
         timbreGraph.setVisible(false);
         canvas.addAndMakeVisible(*waveEditor);
-        waveEditor->setBounds(402,157,683,449);
+        waveEditor->setBounds(timbrePanel().reduced(14,18).withTop(timbreHeader().getBottom()+2));
         keepHostKeys(*waveEditor);
         edit.setButtonText("Done");
     }
-    canvas.repaint(388,94,711,530);
+    canvas.repaint(timbrePanel());
 }
 
 void LOLAudioProcessorEditor::place(juce::Component& item,int section,Rect rect)
@@ -278,31 +279,99 @@ void LOLAudioProcessorEditor::buttonClicked(juce::Button* b)
 void LOLAudioProcessorEditor::knob(const char* id,const char* name,int section,int cx,int y,int w,int h)
 {
     auto k=std::make_unique<Knob>();
-    k->id=id;
+
     auto& s=k->dial;
     s.setName(name);
     s.setSliderStyle(juce::Slider::RotaryHorizontalVerticalDrag);
     s.setRotaryParameters(juce::MathConstants<float>::pi*1.22f,juce::MathConstants<float>::pi*2.78f,true);
     s.setTextBoxStyle(juce::Slider::NoTextBox,true,0,0);
     place(s,section,{cx-w/2,y,w,h});
-    k->attachment=std::make_unique<APVTS::SliderAttachment>(audioProcessor.parameters,id,s);
-    s.textFromValueFunction=[key=juce::String(id)](double v)
-    {
-        if(key=="ATTACK"||key=="DECAY"||key=="RELEASE")return v<1?juce::String(juce::roundToInt(v*1000))+" ms":juce::String(v,2)+" s";
-        if(key.endsWith("_RATE")) return juce::String(v,2)+" Hz";
-        if(key=="MATCH_DB") return juce::String(v,1)+" dB";
-        if(key=="DETUNE") return juce::String(v,1)+" cents";
-        if(key=="FM_RATIO") return juce::String(v,2)+"x";
-        return juce::String(juce::roundToInt(v*100))+"%";
-    };
+    bindDial(*k,id);
+    auto* dial=k.get();
     s.onDragStart=[this]{markCustom();};
-    s.lock=[this,id]{ audioProcessor.setLocked(id,!audioProcessor.isLocked(id)); };
-    s.menu=[this,id,&s]{
+    s.lock=[this,dial]{ audioProcessor.setLocked(dial->id,!audioProcessor.isLocked(dial->id)); };
+    s.menu=[this,dial,&s]{
         if (auto* ctx=getHostContext())
-            if(auto menu=ctx->getContextMenuForParameter(audioProcessor.parameters.getParameter(id)))
+            if(auto menu=ctx->getContextMenuForParameter(audioProcessor.parameters.getParameter(dial->id)))
                 menu->showNativeMenu(getLocalPoint(&s,s.getLocalBounds().getCentre()));
     };
     knobs.push_back(std::move(k));
+}
+
+void LOLAudioProcessorEditor::bindDial(Knob& k,const char* id)
+{
+    k.attachment.reset();
+    k.id=id;
+    auto& s=k.dial;
+    s.getProperties().set("locked",audioProcessor.isLocked(id));
+    k.attachment=std::make_unique<APVTS::SliderAttachment>(audioProcessor.parameters,id,s);
+    s.textFromValueFunction=[key=juce::String(id)](double v)
+    {
+        if(key.endsWith("ATTACK")||key.endsWith("DECAY")||key.endsWith("RELEASE"))return v<1?juce::String(juce::roundToInt(v*1000))+" ms":juce::String(v,2)+" s";
+        if(key.endsWith("_RATE")) return juce::String(v,2)+" Hz";
+        if(key=="MATCH_DB") return juce::String(v,1)+" dB";
+        if(key=="UNI_DETUNE" && v<0) return juce::String("Auto");
+        if(key=="DETUNE"||key=="UNI_DETUNE"||key.startsWith("DRIFT_")) return juce::String(v,1)+" ct";
+        if(key=="REV_PREDELAY") return juce::String(v,1)+" ms";
+        if(key=="REV_LOW_CUT"||key=="REV_HIGH_CUT")
+        {
+            if(v<.5 || v>19999.5)return juce::String("Off");
+            return v>=1000 ? juce::String(v/1000.,2)+" kHz" : juce::String(juce::roundToInt(v))+" Hz";
+        }
+        if(key=="FM_RATIO") return juce::String(v,2)+"x";
+        return juce::String(juce::roundToInt(v*100))+"%";
+    };
+    s.repaint();
+}
+
+void LOLAudioProcessorEditor::toggleLocalEnvelope()
+{
+    if (selectedEnvelope==0) return;
+    const auto* key=lol::localIds[selectedEnvelope-1];
+    if (audioProcessor.isLocked(key))return;
+    if (raw(key)<.5f)
+    {
+        // A newly detached oscillator starts from the current shared sound.
+        // Leave an edited bank intact when linking and detaching again.
+        const auto& ids=lol::envelopeIds[selectedEnvelope];
+        bool untouched=true;
+        for(auto* id:ids)
+        {
+            const auto* p=audioProcessor.parameters.getParameter(id);
+            if(std::abs(p->getValue()-p->getDefaultValue())>.00001f)untouched=false;
+        }
+        if(untouched)
+            for(size_t j=0;j<4;++j)
+                if(!audioProcessor.isLocked(ids[j]))setParameter(ids[j],raw(lol::envelopeIds[0][j]));
+    }
+    setParameter(key,raw(key)>.5f?0.f:1.f);
+    markCustom();
+    updateEnvelopeBank();
+}
+
+void LOLAudioProcessorEditor::updateEnvelopeBank()
+{
+    const bool main=selectedEnvelope==0;
+    const bool local=!main && raw(lol::localIds[selectedEnvelope-1])>.5f;
+    const size_t bank=local ? selectedEnvelope : 0;
+    for(size_t i=0;i<4;++i)
+    {
+        envelopeTabs[i].setToggleState(selectedEnvelope==i,juce::dontSendNotification);
+        auto& control=*envelopeDials[i];
+        if(envelopeGraph.envelopeBank!=bank)
+            bindDial(control,lol::envelopeIds[bank][i]);
+        control.dial.setEnabled(main||local);
+        control.dial.setAlpha(main||local ? 1.f : .62f);
+    }
+    envelopeLink.setEnabled(!main);
+    envelopeLink.setToggleState(local,juce::dontSendNotification);
+    envelopeLink.setButtonText(main?"Shared":local?"Local":"Linked");
+    envelopeGraph.setEnabled(main||local);
+    if(envelopeGraph.envelopeBank!=bank)
+    {
+        envelopeGraph.envelopeBank=bank;
+        envelopeGraph.repaint();
+    }
 }
 
 LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
@@ -402,10 +471,22 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
              {0,0,244,31},17,plum);
     };
     place(filterGraph,0,{1160,171,484,143});
-    place(envelopeGraph,0,{1130,383,523,117});
+    place(envelopeGraph,0,{1130,404,523,94});
+    const char* bankNames[]={"Main","A","B","C"};
+    for (size_t i=0;i<4;++i)
+    {
+        const int x=i==0?1250:1280+58*(int)i;
+        button(envelopeTabs[i],bankNames[i],0,{x,358,i==0?86:56,45},[this,i]{
+            selectedEnvelope=i;
+            updateEnvelopeBank();
+        });
+        envelopeTabs[i].setTooltip(i==0?"Shared amplitude envelope":"Select oscillator, then click Linked to detach its ADSR");
+    }
+    button(envelopeLink,"Shared",0,{1515,358,125,45},[this]{toggleLocalEnvelope();});
+    envelopeLink.setTooltip("Linked follows Main. Click to switch between the shared and local envelopes.");
     for(auto* graph:{&timbreGraph,&filterGraph,&envelopeGraph})
         graph->onEdit=[this]{markCustom();};
-    button(edit,"Edit Wave",0,{931,107,145,47},[this]{toggleWaveEditor();});
+    button(edit,"Edit Wave",0,timbreEditBounds(),[this]{toggleWaveEditor();});
     button(randomFilter,"Random",0,{1523,98,112,39},[this]{audioProcessor.randomizeFilter();markCustom();});
     const char* modes[]={"LOW","BAND","HIGH","NOTCH","FORMANT"};
     for(int i=0;i<5;++i)
@@ -413,7 +494,11 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
             setParameter("FILTER_TYPE",(float)i);markCustom();
         });
     const char* env[]={"ATTACK","DECAY","SUSTAIN","RELEASE"};
-    for(int i=0;i<4;++i)knob(env[i],i==0?"A":i==1?"D":i==2?"S":"R",0,1198+i*126,494,120,125);
+    for(int i=0;i<4;++i)
+    {
+        knob(env[i],i==0?"A":i==1?"D":i==2?"S":"R",0,1198+i*126,498,120,122);
+        envelopeDials[(size_t)i]=knobs.back().get();
+    }
 
     // Modulation and arpeggiator. The display is a view of both LFOs.
     place(motionView,1,{53,160,965,162});
@@ -443,17 +528,41 @@ LOLAudioProcessorEditor::LOLAudioProcessorEditor(LOLAudioProcessor& p)
     choice(octaves,"ARP_OCT",1,{1362,251,257,64});
     const char* modIds[]={"LFO","LFO_RATE","LFO2_DEPTH","LFO2_RATE","FENV","PITCH_ENV","MOVEMENT"};
     const char* modText[]={"FILTER LFO","SPEED","LFO 2","SPEED 2","FILTER ENV","PITCH ENV","MOVEMENT"};
-    for(int i=0;i<7;++i)knob(modIds[i],modText[i],1,141+232*i,386,195,217);
+    for(int i=0;i<7;++i)knob(modIds[i],modText[i],1,101+147*i,394,144,195);
+    const char* driftIds[]={"DRIFT_A","DRIFT_B","DRIFT_C"};
+    const char* driftNames[]={"DRIFT A","DRIFT B","DRIFT C"};
+    for(int i=0;i<3;++i)
+    {
+        knob(driftIds[i],driftNames[i],1,1130+147*i,394,144,195);
+        knobs.back()->dial.setTooltip("Independent analog drift in cents. Zero is stable.");
+    }
+    knob("DRIFT_RATE","DRIFT RATE",1,1571,394,144,195);
+    knobs.back()->dial.setTooltip("Average frequency of the independent smooth pitch changes");
 
-    knob("CHORUS","CHORUS",2,352,107,211,219);
-    knob("DELAY","DELAY",2,837,107,211,219);
-    knob("REVERB","REVERB",2,1320,107,211,219);
+    const char* spaceIds[]={"CHORUS","DELAY","REVERB","REV_SIZE","REV_DECAY","REV_PREDELAY","REV_LOW_CUT","REV_HIGH_CUT"};
+    const char* spaceLabels[]={"CHORUS","DELAY","REVERB","SIZE","DECAY","PRE-DELAY","LOW CUT","HIGH CUT"};
+    const char* hints[]={"Chorus mix","Ping-pong delay","Reverb mix","Depth and spacing of early reflections",
+        "Approximate decay time of the reverb tail","Wait before the first reflections","Remove lows from the reverb only","Soften highs in the reverb only"};
+    for(int i=0;i<8;++i)
+    {
+        knob(spaceIds[i],spaceLabels[i],2,123+i*203,140,179,187);
+        knobs.back()->dial.setTooltip(hints[i]);
+    }
     const char* fxIds[]={"DRIVE","FOLD","FM_DEEP","FM_RATIO","PLUCK","OSC_MIX","OSC_C","DETUNE"};
     const char* fxLabels[]={"DRIVE","FOLD","DEEP FM","RATIO","PLUCK","A / B MIX","OSC C","DETUNE"};
     for(int i=0;i<8;++i)knob(fxIds[i],fxLabels[i],2,123+i*203,395,179,204);
 
-    choice(distortion,"DIST_TYPE",3,{111,221,286,62});
-    choice(slope,"SLOPE",3,{433,221,286,62});
+    choice(distortion,"DIST_TYPE",3,{40,156,217,58});
+    choice(slope,"SLOPE",3,{40,257,217,58});
+    const char* uniIds[]={"UNISON","UNI_DETUNE","UNI_STEREO","UNI_SPREAD"};
+    const char* uniNames[]={"AMOUNT","DETUNE","STEREO","SPREAD"};
+    const char* uniHints[]={"Unison mix for OSC A, also on Sound","Outer voices in cents. Auto follows Amount.",
+                           "Zero centres all unison copies","Separation of the inner and outer pitch pairs"};
+    for(int i=0;i<4;++i)
+    {
+        knob(uniIds[i],uniNames[i],3,332+128*i,158,124,165);
+        knobs.back()->dial.setTooltip(uniHints[i]);
+    }
     place(meter,3,{885,159,710,147});
     meter.draw=[this](G& g){
         for(int i=0;i<3;++i)
@@ -680,7 +789,7 @@ void LOLAudioProcessorEditor::drawBase(G& g,int section)
     {
         panel(g,{9,97,364,526});
         // The Gradient reference uses the separate unlabelled linen panel.
-        inlay(g,materials().relief,{388,94,711,530},1.f);
+        inlay(g,materials().relief,timbrePanel().toFloat(),1.f);
         panel(g,{1116,97,546,244},46);
         panel(g,{1116,354,546,270},46);
         g.setColour(plum.withAlpha(.15f));g.drawHorizontalLine(308,38,343);
@@ -715,10 +824,13 @@ void LOLAudioProcessorEditor::drawLabels(G& g)
     const auto clip=g.getClipBounds();
     if(clip.getY()<81 && clip.getX()<203)logo(g);
     if(clip.getBottom()<91)return;
-    if(page==0 && clip.getX()>=390 && clip.getRight()<=1096 && clip.getY()>149 && clip.getBottom()<556)return;
     if(page==0)
     {
-        title(g,"TIMBRE",421,108);title(g,"FILTER",1140,101);title(g,"ADSR",1140,355);
+        const auto row=timbreHeader();
+        if(clip.intersects(row.expanded(14,3)))
+            title(g,"TIMBRE",(float)row.getX(),(float)row.getCentreY()-17.f);
+        if(timbrePanel().contains(clip))return;
+        title(g,"FILTER",1140,101);title(g,"ADSR",1140,363);
         text(g,"BRIGHT",{209,485,146,36},24);
         const char* axis[]={"20 Hz","100 Hz","1 kHz","10 kHz","20 kHz"};
         const float ax[]={1186,1279,1432,1560,1625};
@@ -731,13 +843,13 @@ void LOLAudioProcessorEditor::drawLabels(G& g)
     }
     else if(page==2)
     {
-        title(g,"SPACE",55,125);title(g,"TONE",55,366);
+        title(g,"SPACE",55,102);title(g,"TONE",55,366);
     }
     else if(page==3)
     {
-        title(g,"CHARACTER",52,110);
-        text(g,"DISTORTION",{111,177,286,40},20);
-        text(g,"FILTER SLOPE",{433,177,286,40},20);
+        title(g,"UNISON  /  OSC A",292,109);
+        text(g,"DISTORTION",{40,118,217,36},20);
+        text(g,"FILTER SLOPE",{40,219,217,36},20);
         title(g,"OTT  /  BAND LEVELS",859,113);
     }
     else
@@ -819,7 +931,9 @@ void LOLAudioProcessorEditor::updateControls()
         for(int i=0;i<3;++i) enables[(size_t)i].setToggleState(levels[i]>.0001f,juce::dontSendNotification);
         bright.setToggleState(raw("SHAPE_A")==4,juce::dontSendNotification);
         const std::array<float,4> filter {raw("FILTER_TYPE"),raw("SLOPE"),raw("CUTOFF"),raw("RESONANCE")};
-        const std::array<float,4> env {raw("ATTACK"),raw("DECAY"),raw("SUSTAIN"),raw("RELEASE")};
+        updateEnvelopeBank();
+        const auto& keys=lol::envelopeIds[envelopeGraph.envelopeBank];
+        const std::array<float,4> env {raw(keys[0]),raw(keys[1]),raw(keys[2]),raw(keys[3])};
         if(filter!=oldFilter) {oldFilter=filter;filterGraph.repaint();filterReadout.repaint();}
         if(env!=oldEnvelope) {oldEnvelope=env;envelopeGraph.repaint();}
     }
